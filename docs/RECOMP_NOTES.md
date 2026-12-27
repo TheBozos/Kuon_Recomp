@@ -203,7 +203,7 @@ Known, and left as they are:
 - Sugoroku's backdrop pictures end in about three dark columns at the right (of 512): so on the disc.
 - The menus' hint for the port's pages stays bright while the game's "Return to Title screen?" dims the page behind it.
 
-Not tried: a window with sound, a real pad, a whole play-through without cheats, the end of a Sugoroku match.
+A window with sound opens and holds 60 frames a second at the title. Not tried: listening to it, a real pad, a whole play-through without cheats.
 
 **Checks.** `tools/kuon_check.py` plays the routes from the start of the program and compares the game's state every 30 frames
 with the records in `scripts/routes` (`--wide 21:9`: the play must be the same). `tools/kuon_explore.py` plays on by itself from a state.

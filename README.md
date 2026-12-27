@@ -42,7 +42,7 @@ or listened to its sound.
 | The three riddles, solved in play | ✅ |
 | Films, the three endings and their subtitles | ✅ |
 | Memory-card saves and Load | ✅ |
-| Sugoroku: played for a long time; the end of a match not looked at | 🔧 |
+| Sugoroku: match after match played by the bot, its tables and menus | ✅ |
 | Widescreen and ultrawide: the view, what is drawn at the sides, menus and HUD | ✅ |
 | Options, cheats and Close Game in the game's own menus and in the F2 window | ✅ |
 | The IOP sound and stream modules translated to C++ and running; every room's sound banks load; not listened to | 🧪 |
