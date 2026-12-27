@@ -506,6 +506,92 @@ namespace kuon::gs
             return forced || (widescreenHudCentred && widescreenHudCentred());
         }
 
+        // The menu's map in a wide frame: one square picture larger than the screen, then its marks (small quads). It keeps its
+        // shape, so that more of it is seen; at its ends it stays at the picture's side, and where it is narrower than the
+        // picture its blank paper goes on. The draws it is made of, [first, last); none: an empty range.
+        std::pair<size_t, size_t> placeMap(std::vector<PendingDraw> &draws, float w, float narrow)
+        {
+            const auto box = [](const PendingDraw &d, size_t from) {
+                std::array<float, 4> b{1e9f, 1e9f, -1e9f, -1e9f};
+                for (size_t k = from; k < std::min(from + 6, d.vertices.size()); ++k)
+                {
+                    const Vertex &v = d.vertices[k];
+                    b = {std::min(b[0], v.x), std::min(b[1], v.y), std::max(b[2], v.x), std::max(b[3], v.y)};
+                }
+                return b;
+            };
+            size_t first = draws.size();
+            std::array<float, 4> at{};
+            for (size_t i = 0; i < draws.size() && first == draws.size(); ++i)
+            {
+                const PendingDraw &d = draws[i];
+                if (d.path == Path::Vu1 || !d.material.textured || d.material.fromFrame || d.vertices.size() != 6)
+                    continue;
+                at = box(d, 0);
+                if (at[0] <= 1.0f && at[2] >= w - 1.0f && at[2] - at[0] >= w - 1.0f && std::fabs((at[2] - at[0]) - (at[3] - at[1])) <= 2.0f)
+                    first = i;
+            }
+            if (first == draws.size())
+                return {0, 0};
+            float middle = w * 0.5f; // (where the screen's middle goes)
+            const float left = middle + (at[0] - w * 0.5f) * narrow, right = middle + (at[2] - w * 0.5f) * narrow;
+            if (left > 0.0f && right > w)
+                middle -= std::min(left, right - w);
+            else if (left < 0.0f && right < w)
+                middle += std::min(-left, w - right);
+            size_t last = first;
+            for (; last < draws.size(); ++last)
+            {
+                PendingDraw &d = draws[last];
+                bool marks = d.path != Path::Vu1 && d.vertices.size() % 6 == 0;
+                for (size_t k = 0; k < d.vertices.size() && marks && last != first; k += 6)
+                {
+                    const auto b = box(d, k);
+                    marks = b[2] - b[0] <= 120.0f && b[3] - b[1] <= 120.0f;
+                }
+                if (!marks)
+                    break;
+                for (Vertex &v : d.vertices)
+                    v.x = middle + (v.x - w * 0.5f) * narrow;
+            }
+            // Narrower than the picture: its outer tenth, blank paper, is widened to the side, more and more outwards.
+            std::vector<Vertex> &sheet = draws[first].vertices;
+            const std::array<float, 4> now = box(draws[first], 0);
+            if (now[0] <= 0.0f && now[2] >= w)
+                return {first, last};
+            const std::vector<Vertex> quad(sheet.begin(), sheet.begin() + 6);
+            float u0 = 0.0f, u1 = 1.0f;
+            for (const Vertex &v : quad)
+                (v.x == now[0] ? u0 : u1) = v.u;
+            const float size = now[2] - now[0];
+            constexpr float kPaper = 0.1f;
+            constexpr int kSlices = 12;
+            const auto add = [&](float x0, float x1, float share0, float share1) {
+                for (Vertex v : quad)
+                {
+                    const bool end = v.x != now[0];
+                    v.x = end ? x1 : x0;
+                    v.u = u0 + (u1 - u0) * (end ? share1 : share0);
+                    sheet.push_back(v);
+                }
+            };
+            const auto out = [&](float room, int n) { // how far out the n-th slice ends, in `room` pixels
+                const float t = static_cast<float>(n) / kSlices, own = kPaper * size;
+                return own * t + (room - own) * t * t * t;
+            };
+            const float inner0 = now[0] + kPaper * size, inner1 = now[2] - kPaper * size;
+            const float room0 = std::max(inner0, inner0 - now[0]), room1 = std::max(w - inner1, now[2] - inner1);
+            sheet.clear();
+            add(inner0, inner1, kPaper, 1.0f - kPaper);
+            for (int n = 0; n < kSlices; ++n)
+            {
+                const float near = kPaper * static_cast<float>(n) / kSlices, far = kPaper * static_cast<float>(n + 1) / kSlices;
+                add(inner0 - out(room0, n + 1), inner0 - out(room0, n), kPaper - far, kPaper - near);
+                add(inner1 + out(room1, n), inner1 + out(room1, n + 1), 1.0f - kPaper + near, 1.0f - kPaper + far);
+            }
+            return {first, last};
+        }
+
         // A wide frame's 2D: what the GS paths other than VU1's drew, not reading a frame. It is put in place picture by
         // picture (a sprite, or the two triangles of a strip's quad: the game batches many in a draw), each one keeping its
         // 4:3 shape, narrowed by (4/3) / aspect; what lies over the whole width (a clear, a fade, the cutscenes' bars, a
@@ -524,10 +610,13 @@ namespace kuon::gs
             static const bool traced = std::getenv("KUON_HUD_TRACE") != nullptr;
             struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph, flat; };
             std::vector<Quad> quads;
+            const auto map = scene ? std::pair<size_t, size_t>{0, 0} : placeMap(draws, w, narrow);
             for (size_t i = 0; i < draws.size(); ++i)
             {
                 const PendingDraw &d = draws[i];
                 const Material &m = d.material;
+                if (i >= map.first && i < map.second)
+                    continue;
                 if (d.path == Path::Vu1 || d.vertices.empty() || m.fromFrame || m.target || m.source || m.sampleTarget)
                     continue;
                 // The CPU's sprites in the world (the spirits' lights, smoke, the glare of a lamp) have the depth of their place;
@@ -545,6 +634,10 @@ namespace kuon::gs
                         const Vertex &v = d.vertices[j];
                         q.x0 = std::min(q.x0, v.x), q.x1 = std::max(q.x1, v.x), q.y0 = std::min(q.y0, v.y), q.y1 = std::max(q.y1, v.y);
                     }
+                    if (traced)
+                        std::printf("[kuon:hud] frame %llu quad draw %zu.%zu (%.1f..%.1f, %.1f..%.1f) tex0 %llx uv %.3f %.3f..%.3f %.3f clip %.0f %.0f %.0f %.0f\n",
+                                    static_cast<unsigned long long>(g_frame), i, k, q.x0, q.x1, q.y0, q.y1, static_cast<unsigned long long>(m.tex0),
+                                    d.vertices[k].u, d.vertices[k].v, d.vertices[k + step - 1].u, d.vertices[k + step - 1].v, d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
                     if (q.x0 <= 1.0f && q.x1 >= w - 1.0f)
                         continue;
                     q.glyph = font || (m.textured && q.x1 - q.x0 <= 34.0f && q.y1 - q.y0 <= 34.0f); // (the buttons' icons in a line)
@@ -618,7 +711,8 @@ namespace kuon::gs
                     if (count < 2)
                         continue;
                     const float l = left[1] - left[0], r = right[1] - right[0], m = middle[1] - middle[0];
-                    paragraph[i] = m <= 5.0f || (m <= l && m <= r) ? (left[0] + right[1]) * 0.5f : l <= r ? left[0] : right[1];
+                    const bool side = (l <= 2.5f) != (r <= 2.5f) && std::fabs((left[0] + right[1]) * 0.5f - w * 0.5f) > 3.0f; // (labels under each other)
+                    paragraph[i] = !side && (m <= 5.0f || (m <= l && m <= r)) ? (left[0] + right[1]) * 0.5f : l <= r ? left[0] : right[1];
                 }
             }
             // The long thin pictures of a menu (a frame's sides, a slider) and its plain panels keep their share of the width,
