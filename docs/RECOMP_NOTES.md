@@ -146,26 +146,40 @@ missing from every menu.
 **Drawing** (`runtime/kuon_gs.cpp`, `kuon_dma.cpp`). CT24 screens, 512x448, at FBP 0 and 0x70; Z at 0xe0. The game calls
 `sceGsPutDrawEnv` and `sceGsExecLoadImage`, which the reader is given too. An IMAGE tag and its data come in different
 DIRECTs, so the count left is carried from packet to packet. The font (T4HH, TBP 0) lives in the first screen's alpha
-byte: a texture in the alpha byte is never "the other screen's picture". One VU1 image runs up to the menu
-(`vu1_21f56c`, entries 0x2800, 0x28c0, 0x3688).
+byte: a texture in the alpha byte is never "the other screen's picture". Effect buffers at FBP 0x150 and 0x158 share their
+memory with textures (block 0x2a00): a texture uploaded since the buffer's last draw is the texture, not the buffer's picture.
+
+**VU1.** Eight of the 20 images stay resident: 0x141d20 sends them with `sceDmaSend` at boot (from 0x13ac3c) and after a movie
+(0x195c60). The engine answers `sceDmaSend` (0x102428) without telling the port, so the port overrides it for channel 1; without
+that the programs were started at empty addresses and the phase selection had no picture. The translator
+(`tools/kuon_vu1_gen.py`) counts the cycles a pair waits for its operands: the shadow program (`vu1_222bdc`, 0x2868) reads Q six
+pairs after its division and relies on one such wait. Without it each batch's first vertex took the Q before, and the shadow
+drew black shapes across the picture. `KUON_VU1_CALLS=1` lists every program start.
+
+**First stage.** `scripts/routes/first_stage.txt` begins the Yin Phase, skips the scenes and walks in "Garden: West" (control
+from about frame 3800). Seen: phase and difficulty selection, the opening letter, loading screens, the scenes with their subtitles,
+walking with the D-pad, collisions, a camera change, the button animations, the in-game menu (Select) and the pause (Start).
+24,000 frames there without a fault. The loading titles are made of particles that gather into the words: not a fault. The
+letter's sound is a loud low rumble on the disc too (stream at sector 0x79a10, `SShd` header, ADPCM, 48 kHz, interleave
+0x400): the port's output is that stream decoded, sample for sample.
 
 **Font.** `Font.ccm` at 0xa639c0: ranges at +0x20 (first, last, first glyph; 12 bytes), glyphs of 24 bytes; lookup 0x174400.
 
 Known problems:
 
-- Phase selection (after Begin): the text draws ("Confirm", "Back", "Begin Yin Phase."), its picture and the button icons do not.
+- A black shape at the right edge of the phase and difficulty screens: the game's own picture or a fault, not known.
+- The pouch by the body in the first garden could not be picked up with Cross or Circle from where the test stood: the
+  position, the button or a fault, not known.
 - Drawing over a movie (the subtitles, callbacks at `gp` - 0x7a8c and - 0x7a90) is not shown.
-- VU1 is started at empty micro addresses: 0x0 and 0x200 at frame 2, 0x800 later (reported once each). Not looked into.
 - `sceGsExecStoreImage` (0x101910, called at 0x16918c and 0x185084) is not answered.
-- Not tried: a window with sound, a real pad, memory cards, Load, save states.
+- Not tried: a window with sound, a real pad, the analog stick, memory cards, Load, a fight, the other rooms, the Yang Phase.
 
 `KUON_TRACE_UPLOADS`, `KUON_TRACE_PRIMS` and `KUON_TRACE_DMA_FROM` count the reader's own frames, which run behind the
 capture's by the movie's.
 
 ## What is missing, in order
 
-1. The phase selection's picture; then the first stage.
-2. Memory cards and Load; save states; movie subtitles; the window with sound and a real pad.
-3. The headless route bot: opening movie, title, first stage.
-4. In the engine (for its maintainers): `ReleaseWaitThread` in the module host; `recompile.py` finding entries reached
+1. Memory cards and Load; items and a fight; movie subtitles; the window with sound and a real pad.
+2. The headless route bot: opening movie, title, first stage.
+3. In the engine (for its maintainers): the native `sceDmaSend` not calling `dmaStarted`; `ReleaseWaitThread` in the module host; `recompile.py` finding entries reached
    only by a tail jump or following one.

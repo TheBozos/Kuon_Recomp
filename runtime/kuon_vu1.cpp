@@ -4,7 +4,7 @@
 // natively (its 16 KB data memory, the double-buffer registers, the micro memory), the program at the called address
 // recognised by its words and its translation (tools/kuon_vu1_gen.py) run, and each GIF packet it kicks (XGKICK) goes
 // to the GS reader. A call may begin in one image and go on in another (MotoGP 4's jump table at micro address 0).
-// Up to the main menu one image runs (vu1_21f56c, entries 0x2800, 0x28c0 and 0x3688); the other images have not run.
+// Eight images are resident, sent at boot and after a movie; the others come with the models they draw.
 #include "kuon_vu1.h"
 #include "kuon_gs.h"
 

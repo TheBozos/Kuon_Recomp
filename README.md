@@ -10,7 +10,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-boots%20to%20the%20main%20menu-e0a100)
+![Status](https://img.shields.io/badge/status-first%20stage%20reached-e0a100)
 
 </div>
 
@@ -25,9 +25,10 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**Not playable: it boots to the main menu.** The logos, the opening movie, the title screen, the main menu and the Settings
-screen draw. Begin leads to the phase selection, whose picture is still missing; nothing past it has been tried. Checked
-with scripted, hidden runs only: nobody has played it in a window, with a real pad or listened to its sound yet.
+**It reaches the first stage, and you can walk around in it; not yet a game to play through.** The phase and difficulty
+selection, the opening scenes and the first garden draw, and the character, the in-game menu and the pause answer the pad.
+Picking up items, fights, the rooms after it, the Yang Phase, loading and saving have not been shown to work. Checked with
+scripted, hidden runs only: nobody has played it in a window, with a real pad or listened to its sound yet.
 
 | Milestone | |
 |---|:---:|
@@ -38,10 +39,12 @@ with scripted, hidden runs only: nobody has played it in a window, with a real p
 | Port build (`kuon-headless`, `kuon`) linked against BozoEngine | ✅ |
 | Boot, logos | ✅ |
 | Title screen, main menu, Settings screen | ✅ |
-| Phase selection (text only, its picture is missing) | 🔧 |
+| Phase and difficulty selection, opening scenes | ✅ |
 | Keyboard and gamepad in a window | 🧪 |
-| Gameplay | ⏳ |
-| Save states, memory-card saves | ⏳ |
+| First stage: walking, camera, in-game menu, pause | ✅ |
+| Items, fights, the rest of the game | ⏳ |
+| Save states | 🔧 |
+| Memory-card saves, Load | ⏳ |
 | Opening movie (its subtitles are not drawn) | 🔧 |
 | Other movies | ⏳ |
 | Linux build | ⏳ |
