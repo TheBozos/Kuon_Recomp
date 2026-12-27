@@ -592,6 +592,83 @@ namespace kuon::gs
             return {first, last};
         }
 
+        // The zodiac puzzle's wall is modelled for the 4:3 picture and ends at its sides. In a wide one its outer tenth, bare
+        // plaster, is widened to the picture's sides, more and more outwards: each triangle is cut where the widening changes.
+        // (The rings' and the shrine's boards do not fill the 4:3 picture either: they stay as they are, on black.)
+        void spreadBoard(std::vector<PendingDraw> &draws, float aspect)
+        {
+            const float w = g_screenWidth, half = w * 0.5f, side = half * (4.0f / 3.0f) / aspect;
+            float x0 = 1e9f, x1 = -1e9f;
+            for (const PendingDraw &d : draws)
+                if (d.path == Path::Vu1 && !d.hidden)
+                    for (const Vertex &v : d.vertices)
+                        x0 = std::min(x0, v.x), x1 = std::max(x1, v.x);
+            x0 = std::max(x0, half - side), x1 = std::min(x1, half + side);
+            if (x1 - x0 < 1.8f * side || x0 <= 0.0f || x1 >= w)
+                return;
+            constexpr int kSlices = 12;
+            const float strip = 0.2f * side;
+            std::vector<float> from, to; // the cuts, and where they go
+            const auto out = [&](float room, int n) {
+                const float t = static_cast<float>(n) / kSlices;
+                return strip * t + (room - strip) * t * t * t;
+            };
+            for (int n = kSlices; n >= 0; --n)
+                from.push_back(x0 + strip * (1.0f - static_cast<float>(n) / kSlices)), to.push_back(x0 + strip - out(x0 + strip, n));
+            for (int n = 0; n <= kSlices; ++n)
+                from.push_back(x1 - strip * (1.0f - static_cast<float>(n) / kSlices)), to.push_back(x1 - strip + out(w - x1 + strip, n));
+            const auto mix = [](const Vertex &a, const Vertex &b, float f) { // (as the GS goes along an edge: S, T and Q)
+                Vertex v = a;
+                const auto lerp = [f](float p, float q) { return p + (q - p) * f; };
+                v.x = lerp(a.x, b.x), v.y = lerp(a.y, b.y), v.z = lerp(a.z, b.z), v.fog = lerp(a.fog, b.fog), v.q = lerp(a.q, b.q);
+                v.u = lerp(a.u * a.q, b.u * b.q) / v.q, v.v = lerp(a.v * a.q, b.v * b.q) / v.q;
+                v.rgba = 0;
+                for (int s = 0; s < 32; s += 8)
+                    v.rgba |= static_cast<uint32_t>(lerp(float((a.rgba >> s) & 0xFF), float((b.rgba >> s) & 0xFF)) + 0.5f) << s;
+                return v;
+            };
+            std::vector<Vertex> result, shape, kept;
+            for (PendingDraw &d : draws)
+            {
+                if (d.path != Path::Vu1)
+                    continue;
+                result.clear();
+                for (size_t i = 0; i + 2 < d.vertices.size(); i += 3)
+                {
+                    const Vertex *t = &d.vertices[i];
+                    const float low = std::min({t[0].x, t[1].x, t[2].x}), high = std::max({t[0].x, t[1].x, t[2].x});
+                    for (size_t k = 0; k + 1 < from.size(); ++k)
+                    {
+                        if (high <= from[k] || low >= from[k + 1])
+                            continue;
+                        shape.assign(t, t + 3);
+                        for (int pass = 0; pass < 2 && shape.size() >= 3; ++pass)
+                        {
+                            const float at = from[k + pass], sign = pass ? -1.0f : 1.0f;
+                            kept.clear();
+                            for (size_t j = 0; j < shape.size(); ++j)
+                            {
+                                const Vertex &a = shape[j], &b = shape[(j + 1) % shape.size()];
+                                const float da = (a.x - at) * sign, db = (b.x - at) * sign;
+                                if (da >= 0.0f)
+                                    kept.push_back(a);
+                                if ((da >= 0.0f) != (db >= 0.0f))
+                                    kept.push_back(mix(a, b, da / (da - db)));
+                            }
+                            shape.swap(kept);
+                        }
+                        const float scale = (to[k + 1] - to[k]) / (from[k + 1] - from[k]);
+                        for (Vertex &v : shape)
+                            v.x = to[k] + (v.x - from[k]) * scale;
+                        for (size_t j = 2; j < shape.size(); ++j)
+                            result.insert(result.end(), {shape[0], shape[j - 1], shape[j]});
+                    }
+                }
+                d.vertices = result;
+            }
+            std::erase_if(draws, [](const PendingDraw &d) { return d.vertices.empty(); });
+        }
+
         // A wide frame's 2D: what the GS paths other than VU1's drew, not reading a frame. It is put in place picture by
         // picture (a sprite, or the two triangles of a strip's quad: the game batches many in a draw), each one keeping its
         // 4:3 shape, narrowed by (4/3) / aspect; what lies over the whole width (a clear, a fade, the cutscenes' bars, a
@@ -608,8 +685,9 @@ namespace kuon::gs
             const float w = g_screenWidth, narrow = (4.0f / 3.0f) / aspect;
             const float inset = hudCentred() && aspect > 16.0f / 9.0f ? w * 0.5f * (1.0f - (16.0f / 9.0f) / aspect) : 0.0f;
             static const bool traced = std::getenv("KUON_HUD_TRACE") != nullptr;
-            struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph, flat; };
+            struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph, flat, font; int layer; };
             std::vector<Quad> quads;
+            int layer = 0;
             const auto map = scene ? std::pair<size_t, size_t>{0, 0} : placeMap(draws, w, narrow);
             for (size_t i = 0; i < draws.size(); ++i)
             {
@@ -628,7 +706,7 @@ namespace kuon::gs
                 const bool font = m.textured && ((m.tex0 >> 20) & 0x3F) == 0x2c;
                 for (size_t k = 0; k < d.vertices.size(); k += step)
                 {
-                    Quad q{i, k, step, 1e9f, 1e9f, -1e9f, -1e9f, false, !m.textured};
+                    Quad q{i, k, step, 1e9f, 1e9f, -1e9f, -1e9f, false, !m.textured, font, layer};
                     for (size_t j = k; j < k + step; ++j)
                     {
                         const Vertex &v = d.vertices[j];
@@ -639,7 +717,10 @@ namespace kuon::gs
                                     static_cast<unsigned long long>(g_frame), i, k, q.x0, q.x1, q.y0, q.y1, static_cast<unsigned long long>(m.tex0),
                                     d.vertices[k].u, d.vertices[k].v, d.vertices[k + step - 1].u, d.vertices[k + step - 1].v, d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
                     if (q.x0 <= 1.0f && q.x1 >= w - 1.0f)
+                    {
+                        layer += !scene && q.y0 <= 1.0f && q.y1 >= g_screenHeight - 1.0f; // (what dims a menu under a question)
                         continue;
+                    }
                     q.glyph = font || (m.textured && q.x1 - q.x0 <= 34.0f && q.y1 - q.y0 <= 34.0f); // (the buttons' icons in a line)
                     quads.push_back(q);
                 }
@@ -658,7 +739,9 @@ namespace kuon::gs
                 {
                     const Quad &a = quads[order[oi]], &b = quads[order[oj]];
                     const float overlap = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
-                    const bool line = a.glyph && b.glyph && overlap >= 0.5f * std::min(a.y1 - a.y0, b.y1 - b.y0);
+                    if (a.layer != b.layer)
+                        continue;
+                    const bool line = a.glyph && b.glyph && (scene || a.font || b.font) && overlap >= 0.5f * std::min(a.y1 - a.y0, b.y1 - b.y0);
                     const bool tiles = a.draw == b.draw && !a.glyph && !b.glyph &&
                                        ((std::fabs(a.y0 - b.y0) <= 2.0f && std::fabs(a.y1 - b.y1) <= 2.0f) || // (a row: the words of a label)
                                         ((near(a.y1, b.y0) || near(b.y1, a.y0)) &&
@@ -692,7 +775,7 @@ namespace kuon::gs
                     {
                         const Piece &a = pieces[i], &b = pieces[j];
                         const float shared = std::min(a.x1, b.x1) - std::max(a.x0, b.x0);
-                        if (i != j && b.y0 > a.y0 && std::fabs(b.y0 - a.y1) <= (b.y0 > a.y1 ? 1.5f : 4.0f) &&
+                        if (i != j && quads[i].layer == quads[j].layer && b.y0 > a.y0 && std::fabs(b.y0 - a.y1) <= (b.y0 > a.y1 ? 1.5f : 4.0f) &&
                             shared >= 0.6f * std::min(a.x1 - a.x0, b.x1 - b.x0))
                             group[head(j)] = head(i);
                     }
@@ -2003,7 +2086,7 @@ namespace kuon::gs
         // Its shape: with 3D its view's, else the option's; the 2D of a wider picture put in its place.
         {
             const View view = g_viewKind.load(std::memory_order_relaxed);
-            const bool scene = view == View::Room &&
+            const bool scene = (view == View::Room || view == View::Puzzle) &&
                                std::any_of(g_pending.begin(), g_pending.end(), [](const PendingDraw &d) { return d.path == Path::Vu1; });
             const float aspect = scene ? g_view.load(std::memory_order_relaxed) : widescreenAspect();
             if (aspect > 0.0f && view == View::Figures) // the cloth: the 3D as high as the screen
@@ -2017,6 +2100,8 @@ namespace kuon::gs
                             for (Vertex &v : d.vertices)
                                 v.x = g_screenWidth * 0.5f + (v.x - g_screenWidth * 0.5f) * aspect / (4.0f / 3.0f);
                     }
+            if (aspect > 0.0f && view == View::Puzzle)
+                spreadBoard(g_pending, aspect);
             if (aspect > 0.0f)
                 sortHidden(g_pending, aspect);
             if (aspect > 0.0f)

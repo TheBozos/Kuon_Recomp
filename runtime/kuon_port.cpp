@@ -3,6 +3,7 @@
 // Each registerFunction(0x...) below is listed for bozo-externals by tools/kuon_overrides_list.py, so a direct call
 // reaches the port's function.
 #include "kuon_port.h"
+#include "kuon_cheats.h"
 #include "kuon_functions.h"
 #include "kuon_gs.h"
 #include "kuon_vu1.h"
@@ -59,7 +60,7 @@ namespace kuon
         // sceGsSyncV (0x1010b8): the wait for the next vblank (Libraries::syncVWaitsForVblank). The main loop's
         // (0x137870 waits, then swaps the buffers) is the end of a game frame: what was drawn so far is the frame. The
         // movie player's waits (0x197250, 0x198628, 0x199410) end none.
-        void gsSyncV(uint8_t *, R5900Context *ctx, Runtime *rt)
+        void gsSyncV(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
             const bool mainLoop = ctx->r[31].uw[0] == 0x137880u;
             if (mainLoop)
@@ -77,6 +78,15 @@ namespace kuon
                 const uint64_t field = ctx->r[2].ud[0];
                 bozo::port::frameEnd(rt, ctx);
                 ctx->r[2].ud[0] = field;
+                if (const int puzzle = cheats::takePuzzle()) // (the script command 0x15e's start, 0x1a4ea0)
+                {
+                    const R5900Context kept = *ctx;
+                    ctx->r[4].ud[0] = static_cast<uint64_t>(puzzle);
+                    ctx->r[31].ud[0] = kept.pc;
+                    func_0x1a4ea0(ram, ctx, rt);
+                    if (finished(ctx, kept.pc))
+                        *ctx = kept;
+                }
             }
         }
 
@@ -155,6 +165,7 @@ namespace kuon
                 std::printf("[kuon:view] frame %llu: from %x\n", static_cast<unsigned long long>(gs::frame()), last = caller);
             g_view = caller >= 0x1d42f0u && caller < 0x1d4e60u   ? gs::View::Menu
                      : caller >= 0x187720u && caller < 0x187a00u ? gs::View::Figures
+                     : ram[0xa38620] >= 3 && ram[0xa38624] == 3   ? gs::View::Puzzle
                                                                  : gs::View::Room;
             widenCamera(ram); // (the option or the kind of view changed since the projection was built)
             func_0x137a60(ram, ctx, rt);

@@ -30,7 +30,7 @@ namespace kuon::gs
     float widescreenAspect();
     // The camera's view was built this wide, for: the game's rooms; a menu whose 3D is a backdrop (cloths; not widened, so
     // stretched with the picture); a menu with figures before a cloth (widened for them, the cloth spread over the width).
-    enum class View : uint8_t { Room, Menu, Figures };
+    enum class View : uint8_t { Room, Menu, Figures, Puzzle };
     void noteView(float aspect, View view);
     void shown(float aspect);    // the picture about to be presented has this shape (a movie: 0)
     void endFrame();

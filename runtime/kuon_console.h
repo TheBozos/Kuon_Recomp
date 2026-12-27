@@ -6,6 +6,7 @@
 //   read <addr> <count>        bytes of the game's RAM, in hexadecimal
 //   write <addr> <bytes>       bytes into it
 //   warp <map> <entry>, cheat <0-3> <0|1>, give <item>     kuon_cheats.h
+//   puzzle <1-3>               opens the rings, the dolls or the zodiac
 //   save <file>, load <file>   a save state, made or taken at the next frame
 //   shot                       a picture of the frame shown ("> shot <file>"; the window's runs, with --capture-dir)
 //   quit

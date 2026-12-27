@@ -1,5 +1,6 @@
 #include "kuon_cheats.h"
 
+#include <utility>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -29,6 +30,7 @@ namespace kuon::cheats
         std::atomic<bool> g_on[4];
         std::atomic<int> g_room{-1};
         std::mutex g_mutex; // guards the requests and the item list
+        int g_puzzle = 0;
         int g_warp = -1;    // map << 8 | entry
         std::vector<uint16_t> g_gifts;
         std::vector<Item> g_items;
@@ -149,6 +151,9 @@ namespace kuon::cheats
         const std::lock_guard lock(g_mutex);
         return map >= 0 && map < static_cast<int>(g_roomNames.size()) ? g_roomNames[map] : std::string();
     }
+
+    void requestPuzzle(int number) { g_puzzle = number >= 1 && number <= 3 ? number : 0; }
+    int takePuzzle() { return std::exchange(g_puzzle, 0); }
 
     void requestWarp(int map, int entry)
     {

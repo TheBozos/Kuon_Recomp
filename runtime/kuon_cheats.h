@@ -35,6 +35,8 @@ namespace kuon::cheats
     // The room's name as the game shows it ("" when unknown).
     std::string roomName(int map);
     // A room change made at the next frame the character is under control (not in an event, a menu or a load).
+    void requestPuzzle(int number); // the console's: opens puzzle 1 (rings), 2 (dolls) or 3 (zodiac) where the game is
+    int takePuzzle();              // the one asked for, once (0: none)
     void requestWarp(int map, int entry);
     // The room the game is in; -1 outside of play.
     int room();

@@ -91,6 +91,12 @@ namespace kuon::console
                 in >> map >> entry;
                 cheats::requestWarp(map, entry);
             }
+            else if (command == "puzzle")
+            {
+                int number = 0;
+                in >> number;
+                cheats::requestPuzzle(number);
+            }
             else if (command == "cheat")
             {
                 int which = 0, on = 0;

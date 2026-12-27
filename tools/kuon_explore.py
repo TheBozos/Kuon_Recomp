@@ -307,6 +307,28 @@ class Explorer:
                 self.tried.pop((g.room, 'f'), None)
                 self.changes(f'from {room}')
                 return True
+        return self.jump()
+
+    def jump(self):
+        """No way on from here: the cheat's warp to the room seen least, the save points' and dead ends' included."""
+        g = self.g
+        rooms = sorted((self.visits.get(r, 0), r) for r, p in self.scripts if p == g.phase and r != g.room and self.version >= self.banned.get(r, 0))
+        for seen, r in rooms:
+            if self.tried.get(('w', r), -1) == self.version:
+                continue
+            self.tried['w', r] = self.version
+            self.steps += 1
+            g.save(self.out / 'before.state')
+            here = g.room
+            g.warp(r, 0)
+            g.run(240)
+            self.settle()
+            if g.room != here:
+                self.visits[g.room] = self.visits.get(g.room, 0) + 1
+                self.tried.pop((g.room, 'f'), None)
+                self.say(f'{self.steps:4} f{g.frame} jumped {here} > {g.room}')
+                self.changes(f'jump from {here}')
+                return True
         return False
 
     def gone(self):
