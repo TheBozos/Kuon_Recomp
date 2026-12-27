@@ -10,7 +10,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-first%20stage%20reached-e0a100)
+![Status](https://img.shields.io/badge/status-every%20room%20runs-e0a100)
 
 </div>
 
@@ -25,31 +25,44 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**It reaches the first stage, and you can walk around in it; not yet a game to play through.** The phase and difficulty
-selection, the opening scenes and the first garden draw, and the character, the in-game menu and the pause answer the pad.
-Picking up items, fights, the rooms after it, the Yang Phase, loading and saving have not been shown to work. Checked with
-scripted, hidden runs only: nobody has played it in a window, with a real pad or listened to its sound yet.
+**All of the game's rooms, scenes, films and endings run, in the three phases; it has not been played from start to end by a
+person.** What is checked is checked by scripts, in hidden runs: a bot walks the rooms, examines, takes, fights and solves the
+riddles, and the longest jumps between places are done with the cheats. Nobody has yet played it in a window with a real pad,
+or listened to its sound.
 
 | Milestone | |
 |---|:---:|
 | Disc layout, executable, archive format (`.BND`) and IOP modules mapped | ✅ |
 | Whole program translated by bozo-recomp: 3,852 functions, no untranslated instruction | ✅ |
-| The nine IOP sound and stream modules translated to C++ and running; the movie's and title's sound not listened to | 🧪 |
-| Library symbol map for the stripped executable (405 names) | 🔧 |
-| Port build (`kuon-headless`, `kuon`) linked against BozoEngine | ✅ |
-| Boot, logos | ✅ |
-| Title screen, main menu, Settings screen | ✅ |
-| Phase and difficulty selection, opening scenes | ✅ |
+| Boot, logos, title screen, Settings, phase and difficulty selection | ✅ |
+| All 45 rooms load and draw, in the Yin, Yang and Kuon Phases | ✅ |
+| The scenes between play (about 99), with their subtitles | ✅ |
+| Items, cards, writings, maps, the in-game menu | ✅ |
+| Fights: most groups won by the bot, a few not; the bosses not looked at one by one | 🔧 |
+| The three riddles, solved in play | ✅ |
+| Films, the three endings and their subtitles | ✅ |
+| Memory-card saves and Load | ✅ |
+| Sugoroku: played for a long time; the end of a match not looked at | 🔧 |
+| Widescreen and ultrawide: the view, what is drawn at the sides, menus and HUD | ✅ |
+| Options, cheats and Close Game in the game's own menus and in the F2 window | ✅ |
+| The IOP sound and stream modules translated to C++ and running; every room's sound banks load; not listened to | 🧪 |
 | Keyboard and gamepad in a window | 🧪 |
-| First stage: walking, camera, in-game menu, pause | ✅ |
-| Items, fights, the rest of the game | ⏳ |
-| Save states | 🔧 |
-| Memory-card saves, Load | ⏳ |
-| Opening movie (its subtitles are not drawn) | 🔧 |
-| Other movies | ⏳ |
+| One play-through from Begin to the last ending, without cheats | ⏳ |
+| Player zip and launcher | ⏳ |
 | Linux build | ⏳ |
 
 ✅ works · 🧪 done, not tested in the game · 🔧 in progress · ⏳ not reached yet
+
+## Options, cheats and closing the game
+
+On the title screen, in the Select menu, in Settings and Quit, and in the pause, **Triangle** opens *PC Options* and
+**Square** *Close Game* (it asks first). They are drawn with the game's own font, at the picture's shape:
+
+- **Video**: the picture's shape (4:3, 16:9, 16:10, 21:9, 32:9, 48:9), where the menus and the HUD stand when it is
+  ultrawide, resolution, window or full screen, render scale, anti-aliasing, texture smoothing and upscaling, frame rate.
+- **Cheats**: four switches, *Get Item* and *Go to Room*.
+
+**F2** opens the engine's window with the same options.
 
 ## Building
 

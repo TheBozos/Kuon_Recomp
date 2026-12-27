@@ -163,23 +163,59 @@ walking with the D-pad, collisions, a camera change, the button animations, the 
 letter's sound is a loud low rumble on the disc too (stream at sector 0x79a10, `SShd` header, ADPCM, 48 kHz, interleave
 0x400): the port's output is that stream decoded, sample for sample.
 
-**Font.** `Font.ccm` at 0xa639c0: ranges at +0x20 (first, last, first glyph; 12 bytes), glyphs of 24 bytes; lookup 0x174400.
+**Text and font.** Font at 0xa639c0: u16 range count at +0x12, ranges at +0x14 (first, last, first glyph; 12 bytes),
+glyphs at +0x18 (24 bytes: u0, v0, u1, v1 as floats; s16 left, width, advance, page). TEX0 `0x2007ff8622c10000`; a glyph is a
+sprite 30 x scale high. Text draw 0x1770c0 (UTF-16, x, y), colour 0x1772c0, scale 0x174290, begin 0x1774c0, end 0x177340,
+message by number 0x17cb30, width 0x174170. The button pictures' table is 0x22b240; their texture is in video memory only on
+screens that show one, so the port's pages draw them as shapes.
 
-Known problems:
+**Game state.** Mode 0x3a6415 (0 play, 1 event, 2 menu, 3 scene or riddle, 4 board game); room 0x3a6419; phase 0x3a6424 (0 Yin,
+1 Yang, 2 Kuon); pause 0x3a641f; language 0x3a643c. An event may run with mode 0: the player's own data (object +0x148) has 1 at
++0x189 then. Room loop 0x138df0 (returns 2 room change, 1 title, 3 end of the phase, then the film 0x195760(phase + 1)); room
+start 0x1394e0, load 0x168850. Writing 1 at 0x257ea4 goes to the title, at 0x257ea8 ends the phase. Story flags 0x9b5720,
+inventory 0xa2fcb0. Title: state byte 0xa33660 (0x10 the menu, 0x13 its Settings, 0x18 on the characters), chosen line 0xa33666,
+frames without a button 0xa33662 (it goes back to its film). Menu pages: 12 pointers at 0xa493a0; a page's shown part is at
++0x70, -1 when none (3 the Select menu, 6 maps, 9 Settings).
 
-- A black shape at the right edge of the phase and difficulty screens: the game's own picture or a fault, not known.
-- The pouch by the body in the first garden could not be picked up with Cross or Circle from where the test stood: the
-  position, the button or a fault, not known.
-- Drawing over a movie (the subtitles, callbacks at `gp` - 0x7a8c and - 0x7a90) is not shown.
-- `sceGsExecStoreImage` (0x101910, called at 0x16918c and 0x185084) is not answered.
-- Not tried: a window with sound, a real pad, the analog stick, memory cards, Load, a fight, the other rooms, the Yang Phase.
+**Objects.** 0x6a1450, 0x1c0 each: +0 active, +0xc model, +0x20 place, +0x34 heading, +0x104 animation, +0x120 life, +0x148 own
+data (+0x180 state). Hit test 0x15aec0; whether one can be hit 0x171f80 (an enemy lying down only when a script allows it).
+0x15f580 hides enemies by the camera's area: made for 4:3, so the port lets a wide picture's sides count.
+
+**Action points** (0x14dc10; the bot's `actions`): the distance is flat, the height does not count (0x13b8e0). Kinds 1, 2 and 7
+stand at an object's place, the others at their own. The stick has the game's own dead zone, about three quarters of its way.
+
+**Riddles.** 0xa38624 which (1 rings, room 31; 2 shrine, room 51; 3 zodiac, room 10), 0xa38620 state (4 the help's pages, 5 waits
+for a button, 6 moves, 7 leaves), 0xa3862c result (1 solved). Rings at 0xa38640: turn the outer to the middle one, Cross, both
+to the inner one, Cross, all to 0. Shrine at 0xa3864c: the disks go in holes 0, 2, 1. Zodiac at 0xa3865c: seven buttons
+(table 0x2485b0) move a row or a column on by one, until sign n is at place n.
+
+**Films** (0x195760). All but the opening are letterboxed (rows 62 to 385 of 448); in a wide picture that part fills it. Subtitles:
+file 0x25803c, lines 0xa5b7d8, time in ms 0xa5b7c0; the callback 0x195710 draws one line a picture.
+
+**Sound banks** (0x149a80). The last step compares `sceSdVoiceTrans`'s answer with the size rounded up to 64 bytes. An answer
+of the size asked for made the game give a bank up and keep a room's sounds silent.
+
+**The port's pages** (`runtime/kuon_menu.cpp`). They write GIF packets that `gs::setPanel` draws over the finished frame. While
+one is open the game's pad is idle; a button held when it closes is not seen by the game until it is let go.
+
+Known, and left as they are:
+
+- Sugoroku's backdrop pictures end in about three dark columns at the right (of 512): so on the disc.
+- The menus' hint for the port's pages stays bright while the game's "Return to Title screen?" dims the page behind it.
+
+Not tried: a window with sound, a real pad, a whole play-through without cheats, the end of a Sugoroku match.
+
+**Checks.** `tools/kuon_check.py` plays the routes from the start of the program and compares the game's state every 30 frames
+with the records in `scripts/routes` (`--wide 21:9`: the play must be the same). `tools/kuon_explore.py` plays on by itself from a state.
 
 `KUON_TRACE_UPLOADS`, `KUON_TRACE_PRIMS` and `KUON_TRACE_DMA_FROM` count the reader's own frames, which run behind the
 capture's by the movie's.
 
 ## What is missing, in order
 
-1. Memory cards and Load; items and a fight; movie subtitles; the window with sound and a real pad.
-2. The headless route bot: opening movie, title, first stage.
+1. The window with sound and a real pad; a whole play-through; the bosses and the fights the bot does not win.
+2. The player zip and launcher; Linux.
 3. In the engine (for its maintainers): the native `sceDmaSend` not calling `dmaStarted`; `ReleaseWaitThread` in the module host; `recompile.py` finding entries reached
    only by a tail jump or following one.
+   `Libsd::voiceTrans` answering the size rounded up to 64 as the disc's library does; `sceMcGetDir`'s answer for a missing name; a tail jump
+   to an overridden function reaching the translated one.
