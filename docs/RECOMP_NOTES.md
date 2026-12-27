@@ -1,7 +1,7 @@
 # Kuon_Recomp: notes
 
 How the port of *Kuon* (NTSC-U, `SLUS-21007`) is made, stage by stage, and what each stage found. Written as the work goes.
-Addresses are EE addresses in `SLUS_210.07` unless a module is named. "Read" means read in the code; nothing has been run yet.
+Addresses are EE addresses in `SLUS_210.07` unless a module is named. "Read" means read in the code, "seen" means seen in a run.
 
 ## The disc (2026-12-27)
 
@@ -33,9 +33,8 @@ Addresses are EE addresses in `SLUS_210.07` unless a module is named. "Read" mea
   `ALL.BND` holds EE code that was recognised (`.scb` is a script byte code). To confirm when it runs.
 - A small IOP module ("ck01", imports `cdvdman` only) is embedded at 0x250880-0x250bd9. 0x21c7f8 copies it to the IOP
   heap and loads it from there, once, at boot (0x13abf0): `sceSifLoadModuleBuffer`, which the engine only counts.
-- Symbol map: `scripts/symbols.sh` with Dark Cloud's, Twisted Metal: Black's and Onimusha's executables: 330 names, 145
-  of the 278 the engine answers. Still to name by hand: most of `libmc`, `libmpeg` and `libcdvd` (the calls' RPC
-  numbers are the way: servers 0x80000400, 0x80000593, 0x80000595, 0x80000597), `sceSifInitRpc` (probably 0x1103c0).
+- Symbol map: `scripts/symbols.sh` with the reference executables its header lists, two of them stripped and named by
+  `tools/symref.py` from their ports' maps: 405 names, 45 of them read by hand (`recomp/kuon_symbols_reviewed.txt`).
 
 ## Memory
 
@@ -100,9 +99,8 @@ Load order (0x13a510, after `IOPRP280.IMG`): `sio2man`, `padman`, `libsd`, `sdrd
   **`thbase` 18, `ReleaseWaitThread`**, called twice in `FSMFSTRM` (its stream state machine; with the module at 0xb8000:
   0xbe564 and 0xbe728). `thbase` 45 and `sysclib` 42 are in `FSSDIVAG`'s import table but nothing calls them.
 - **Both ways**: `FSSD` and `FSMFSTRM` call servers the game registers on the EE, from two threads (0x148410: service
-  0x102a, handler 0x1482e0, buffer 0x783140; 0x19ead0: service 0x4020, handler 0x19ea70, buffer 0xa36a40). The engine has
-  no EE `sceSifRegisterRpc`; `sif.eeServers` takes a C++ handler. Call_Of_Duty_World_At_War_Recomp's
-  `runtime/cod5_sif.cpp` runs the game's recompiled handler that way: the scheme to copy.
+  0x102a, handler 0x1482e0, buffer 0x783140; 0x19ead0: service 0x4020, handler 0x19ea70, buffer 0xa36a40). How they are
+  answered: "The run", SIF.
 - The EE side of 0x101a is 0x1479e0-0x1482e0 (`<CallRpcSyncWait>` waits for the last call), of 0x4010 0x19e5b0-0x19ea70.
 - The IOP modules advance with the engine's audio provider, which `--mute` does not call: do not use `--mute`.
 
@@ -120,12 +118,54 @@ streaming, `CDVDSTM`) and how the PCM reaches the speakers (libsdr, `SDRDRV`) is
   Whether the game reads the pressures is not known.
 - Memory card: directory `BASLUS-21007-KUON`, with `BASLUS-21007-KUON`, `BASLUS-21007-KUON%02d`, `icon.sys`, `view.ico`.
 
+## The run (2026-12-27)
+
+Boot to the main menu, seen: logos (frames 60-655), opening movie (from 656, about 2,660 pictures at two fields each), title
+(6060), then the movie again after about 4,000 frames. 14,000 frames ran without a fault. `scripts/routes/main_menu.txt`
+(`--pad-script`) skips the movie (Start at 700) and opens the menu (Start at 900): Settings, Begin, Load. Two identical
+headless runs gave the same sound file and RAM.
+
+**Frame ends.** The main loop's `sceGsSyncV` (return address 0x137880) ends a frame; the movie player's waits do not (0x197250,
+0x198628, 0x199410). `Libraries::syncVWaitsForVblank` is on and the port calls `frameEnd` itself.
+
+**SIF** (`runtime/kuon_sif.cpp`). The servers 0x102a and 0x4020 run on the game's own threads: `sceSifRegisterRpc` (0x110ff8)
+notes the server and its thread, a call from a module is queued and wakes it, `sceSifGetNextRequest` (0x1111f0) hands it over.
+Running the handler inside the module's call does not work: it waits (0x19ed94). Both servers are called no-wait.
+
+**Module entries.** `tools/native_irx` misses entries that no direct call reaches; `tools/kuon_bozo_audio.py` names them:
+`FSMFSTRM` 0x6b98 (a timer handler), `FSSDSYTH` 0x13fc (reached by a tail jump). `FSMFSTRM`'s `ReleaseWaitThread` (`thbase` 18,
+not in the engine) is answered as `WakeupThread` (25) until the engine has it. `FSSDIVAG` + 0xf04 spins on a counter: bound to a
+43 microsecond `DelayThread`.
+
+**Movies** (`runtime/kuon_movie.cpp`). Sony's sample player (0x197df0, vblank handler 0x1972d0). Its `sceGsSyncPath` in the
+vblank handler (return address 0x19732c) is where the port shows the latest decoded picture and ends the frame. **`mpegOptions` must be the
+SDK's layout** (`referenceLayout = false`, `sdkDemux`, `callbacksOnCaller`, as the other ports of this player): the engine's default is
+TMB's layout, which wrote the callbacks' records at 0xa63f8c, over the loaded `Font.ccm` (0xa639c0). Nothing failed; letters were
+missing from every menu.
+
+**Drawing** (`runtime/kuon_gs.cpp`, `kuon_dma.cpp`). CT24 screens, 512x448, at FBP 0 and 0x70; Z at 0xe0. The game calls
+`sceGsPutDrawEnv` and `sceGsExecLoadImage`, which the reader is given too. An IMAGE tag and its data come in different
+DIRECTs, so the count left is carried from packet to packet. The font (T4HH, TBP 0) lives in the first screen's alpha
+byte: a texture in the alpha byte is never "the other screen's picture". One VU1 image runs up to the menu
+(`vu1_21f56c`, entries 0x2800, 0x28c0, 0x3688).
+
+**Font.** `Font.ccm` at 0xa639c0: ranges at +0x20 (first, last, first glyph; 12 bytes), glyphs of 24 bytes; lookup 0x174400.
+
+Known problems:
+
+- Phase selection (after Begin): the text draws ("Confirm", "Back", "Begin Yin Phase."), its picture and the button icons do not.
+- Drawing over a movie (the subtitles, callbacks at `gp` - 0x7a8c and - 0x7a90) is not shown.
+- VU1 is started at empty micro addresses: 0x0 and 0x200 at frame 2, 0x800 later (reported once each). Not looked into.
+- `sceGsExecStoreImage` (0x101910, called at 0x16918c and 0x185084) is not answered.
+- Not tried: a window with sound, a real pad, memory cards, Load, save states.
+
+`KUON_TRACE_UPLOADS`, `KUON_TRACE_PRIMS` and `KUON_TRACE_DMA_FROM` count the reader's own frames, which run behind the
+capture's by the movie's.
+
 ## What is missing, in order
 
-1. Names for the rest of `libmc`, `libmpeg`, `libcdvd` and `libsif` (the symbol map).
-2. `runtime/`: `kuon-headless`, then the nine compiled modules with the EE servers 0x102a and 0x4020.
-3. `ReleaseWaitThread` in the engine's module host (for the engine's maintainers).
-4. First boot to a stable idle; then the picture (VU1: 22 programs), sound, movies, pad, memory cards.
-5. The headless route bot: opening movie, title, first stage.
-
-Apart from 3, no engine gap was found so far; that is from import tables and strings, not from a run.
+1. The phase selection's picture; then the first stage.
+2. Memory cards and Load; save states; movie subtitles; the window with sound and a real pad.
+3. The headless route bot: opening movie, title, first stage.
+4. In the engine (for its maintainers): `ReleaseWaitThread` in the module host; `recompile.py` finding entries reached
+   only by a tail jump or following one.

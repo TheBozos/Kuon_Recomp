@@ -10,7 +10,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-starting-e0a100)
+![Status](https://img.shields.io/badge/status-boots%20to%20the%20main%20menu-e0a100)
 
 </div>
 
@@ -25,21 +25,25 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## Status
 
-**Not playable: work started on 2026-12-27.** The disc is mapped and the game's code translates to C++; nothing has been
-run yet.
+**Not playable: it boots to the main menu.** The logos, the opening movie, the title screen, the main menu and the Settings
+screen draw. Begin leads to the phase selection, whose picture is still missing; nothing past it has been tried. Checked
+with scripted, hidden runs only: nobody has played it in a window, with a real pad or listened to its sound yet.
 
 | Milestone | |
 |---|:---:|
 | Disc layout, executable, archive format (`.BND`) and IOP modules mapped | ✅ |
-| Whole program translated by bozo-recomp: 3,852 functions, no untranslated instruction (not run yet) | 🧪 |
-| The nine IOP sound and stream modules translated to C++ (not run yet) | 🧪 |
-| Library symbol map for the stripped executable (330 names; some library calls still unnamed) | 🔧 |
-| Port build (`kuon-headless`, `kuon`) linked against BozoEngine | ⏳ |
-| Boot, memory-card check, logos | ⏳ |
-| Title screen and menus | ⏳ |
+| Whole program translated by bozo-recomp: 3,852 functions, no untranslated instruction | ✅ |
+| The nine IOP sound and stream modules translated to C++ and running; the movie's and title's sound not listened to | 🧪 |
+| Library symbol map for the stripped executable (405 names) | 🔧 |
+| Port build (`kuon-headless`, `kuon`) linked against BozoEngine | ✅ |
+| Boot, logos | ✅ |
+| Title screen, main menu, Settings screen | ✅ |
+| Phase selection (text only, its picture is missing) | 🔧 |
+| Keyboard and gamepad in a window | 🧪 |
 | Gameplay | ⏳ |
 | Save states, memory-card saves | ⏳ |
-| Movies | ⏳ |
+| Opening movie (its subtitles are not drawn) | 🔧 |
+| Other movies | ⏳ |
 | Linux build | ⏳ |
 
 ✅ works · 🧪 done, not tested in the game · 🔧 in progress · ⏳ not reached yet
@@ -52,10 +56,11 @@ You need your own disc image. On Windows, from an MSYS2 UCRT64 shell with GCC, C
 git clone https://github.com/TheBozos/Kuon_Recomp.git
 cd Kuon_Recomp
 scripts/extract_iso.sh "/path/to/your/disc.iso"   # the executable and IOP modules into game/ (checks the SHA-1)
-scripts/build_runtime.sh                           # so far: recompiles the game's code and compiles it
+scripts/build_runtime.sh                           # recompiles the game's code and builds kuon-headless and kuon
+build/bozo/kuon --iso "/path/to/your/disc.iso"
 ```
 
-There is no program to run yet. The first configure downloads the BozoEngine release that
+The first configure downloads the BozoEngine release that
 [cmake/bozo_engine.json](cmake/bozo_engine.json) pins (SHA-256 checked).
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.

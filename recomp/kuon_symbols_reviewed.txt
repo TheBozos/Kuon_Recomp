@@ -7,3 +7,42 @@ sceCdStPause 0x11c190 # prints "sceCdStPause call"
 sceCdStResume 0x11c1e0 # prints "sceCdStResume call"
 sceCdStStat 0x11c238 # prints "sceCdStStat call"
 sceCdStream 0x11c280 # prints "call cdreadstm call"; server 0x80000595 (N-command), function 9: sceCdStream's pair in Steambot's map
+sceDmaGetChan 0x1020f8 # channel number < 10 -> the channel register table at 0x2249e0
+sceDmaSend 0x102428 # waits (0x101fa0), TADR = tag, QWC 0, CHCR |= 0x105
+sceDmaSendN 0x102490 # CHCR |= 0x101 (normal), MADR and QWC
+sceDmaSendI 0x102508 # CHCR |= 0x109 (interleave)
+sceDmaRecv 0x102580 # CHCR |= 0x104 with no direction bit
+sceDmaRecvN 0x1025c8 # CHCR |= 0x100
+sceDmaRecvI 0x102648 # CHCR |= 0x108
+sceDmaSync 0x1026c8 # mode 1: returns QWC, else waits (0x101fa0: "libdma: sync timeout")
+sceDmaWatch 0x102700 # mode in a2, waits for an address (0x102010)
+sceDmaPause 0x102738 # DMAC held through 0x1000f520 / 0x1000f590, the channel's STR cleared
+sceGsSyncPath 0x101150 # polls D1_CHCR, prints "<D1_CHCR=%08x:", "D1_TADR=%08x:"
+sceGsExecStoreImage 0x101910 # "sceGsExecStoreImage: Enough data does not reach VIF1"
+sceSifAllocSysMemory 0x114c60 # iop heap server, function 4: (type, size, address)
+sceSifFreeSysMemory 0x114d58 # calls sceSifFreeIopHeap
+sceSifLoadModuleBuffer 0x115870 # loadfile service (0x115280): (iop address, argument bytes, arguments); called by 0x21c7f8 on a module it sent
+sceSifSyncIop 0x115f98 # sceSifGetReg(4) & 0x40000
+scePadRead 0x119280 # (port, slot, buffer): the 32 button bytes; between scePadGetFrameCount and scePadGetState
+scePadSetActDirect 0x1199b8 # (port, slot, data), between scePadSetMainMode and scePadSetActAlign
+sceCdSearchFile 0x11ab20 # exact match; the game calls 0x11ae38, which passes layer 0 in a2 and calls it
+sceCdSync 0x11b060 # "N cmd wait"
+sceCdSyncS 0x11b100 # "S cmd wait"
+sceCdStInit 0x11bf08 # sceCdStream function 5
+sceCdStStart 0x11bf38 # sceCdStream function 1
+sceCdStStop 0x11bfd0 # sceCdStream function 3
+sceMcChdir 0x11d2e8 # libmc function 0xc
+sceMcUnformat 0x11da08 # libmc function 0x11
+sceMpegDelete 0x10b978 # return 1; between sceMpegCreate and sceMpegAddBs, as in the same SDK's SLUS_210.27
+sceMpegAddBs 0x10b980 # ((size + 19) >> 4) << 4 bytes to 0x10c558
+sceMpegGetPicture 0x10b9c0 # RGB32 output (sys + 0xc8 = 1), then 0x10be00
+sceMpegAddStrCallback 0x10ae50 # (mp, type, channel, function, data): _type2id(type, channel), then the slot in the work area
+InitSys 0x116c48 # the kernel patches (SetSyscall 0x116c38...), alarm and timer set-up, InitThread; called once from crt0
+InitTimer 0x1172a0 # clears the counter table (0x25ddc0), prepares timer 2; called by InitSys with 2
+StartTimerSystemTime 0x1174e0 # T2_MODE's CUE bit (0x10001010)
+DelayThread 0x10e9c0 # (microseconds): a semaphore, TimerUSec2BusClock (0x118468), SetTimerAlarm (0x118618), then the wait
+TimerUSec2BusClock 0x118468 # called by DelayThread with (0, microseconds)
+SetTimerAlarm 0x118618 # called by DelayThread with the bus clocks and the callback 0x10ea88
+SyncDCache 0x10e258 # DIntr, _sceSDC over the 64-byte lines, EIntr
+iSyncDCache 0x10e2d8 # the same without the interrupt guard
+InvalidDCache 0x10e398 # DIntr, _sceIDC, EIntr
