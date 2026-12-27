@@ -57,6 +57,7 @@ class Explorer:
         self.last = None
         self.visits = {}
         self.steps = 0
+        self.steady, self.losses, self.banned = 0, {}, {}
         self.log = open(out / 'explore.txt', 'a', encoding='utf-8')
 
     def say(self, *a):
@@ -255,6 +256,10 @@ class Explorer:
         self.steps += 1
         action()
         self.settle()
+        if self.gone():
+            self.say(f'{self.steps:4} f{self.g.frame} {what}: lost')
+            self.tried[key] = 10**9
+            return False
         return self.changes(what)
 
     def step(self):
@@ -292,6 +297,9 @@ class Explorer:
                 continue
             self.tried[key] = self.version
             self.steps += 1
+            if self.version < self.banned.get(e[0], 0):
+                continue
+            g.save(self.out / 'before.state')
             self.go(*e)
             self.settle()
             if g.room != room:
@@ -301,15 +309,27 @@ class Explorer:
                 return True
         return False
 
+    def gone(self):
+        g = self.g
+        x, y, z, _ = g.where()
+        return g.life <= 0 or (x, y, z) == (0, 0, 0) or y < -60
+
     def lost(self):
         """The character died or fell out of the room: back to the last step that brought something."""
         g = self.g
-        x, y, z, _ = g.where()
-        if g.life > 0 and (x, y, z) != (0, 0, 0) and y > -60:
+        if not self.gone():
             return False
+        x, y, z, _ = g.where()
         self.say(f'{self.steps:4} f{g.frame} room {g.room} lost: life {g.life} at {x:.1f} {y:.1f} {z:.1f}; back')
         self.steps += 1
-        g.load(self.out / 'now.state')
+        room = self.steady
+        self.losses[room] = self.losses.get(room, 0) + 1
+        out = self.losses[room] >= 2 and (self.out / 'before.state').exists()
+        if out:  # a deadly room: back out of it, and round it for a while
+            self.losses[room] = 0
+            self.banned[room] = self.version + 12
+            self.say(f'     room {room} is left alone for now')
+        g.load(self.out / ('before.state' if out else 'now.state'))
         g.cheat(health=1, items=1, kills=1)
         self.settle()
         self.last = None
@@ -326,6 +346,7 @@ class Explorer:
             version = self.version
             if self.lost():
                 continue
+            self.steady = g.room
             if not self.step():
                 self.say('nothing left to try', 'room', g.room)
                 return

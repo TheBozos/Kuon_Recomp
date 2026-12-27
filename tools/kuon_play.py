@@ -306,27 +306,40 @@ class Game:
                 break
             self.press('CIRCLE', hold=3, after=40)
 
+    def beside(self, foe, tries=1):
+        """The character next to an enemy, facing it: behind it first, else where there is a floor."""
+        x, y, z = self.floats(foe + 0x20, 3)
+        turn, = self.floats(foe + 0x34, 1)
+        for off in ([0, 1.6, -1.6, 3.1] if tries % 2 else [3.1, 0.8, -0.8, 0]):
+            px, pz = x + math.sin(turn + off) * 0.8, z + math.cos(turn + off) * 0.8
+            floor = [h for h in self.floors(px, pz) if abs(h - y) < 1.5]
+            if floor:
+                self.place(px, min(floor, key=lambda h: abs(h - y)) + 0.02, pz, turn + off)
+                return True
+        return False
+
     def fight(self, limit=1500):
         """Strikes the enemies one after the other (with the one-hit cheat on) until none is left."""
-        start, tries = self.frame, 0
+        start, tries, tried = self.frame, 0, {}
         while self.frame - start < limit and self.mode == 0 and self.life > 0:
             foes = [e for e in self.enemies() if e['life'] > 0]
             if not foes:
                 return True
-            x, y, z = foes[0]['at']
-            turn, = struct.unpack('<f', self.read(foes[0]['address'] + 0x34, 4))  # from behind; a heading points back
+            foes.sort(key=lambda e: tried.get(e['i'], 0) // 3)
+            if tried.get(foes[0]['i'], 0) >= 9:  # one that lies out of reach
+                return False
+            tried[foes[0]['i']] = tried.get(foes[0]['i'], 0) + 1
+            foe = foes[0]['address']
             tries += 1
-            for off in ([0, 1.6, -1.6, 3.1] if tries % 2 else [3.1, 0.8, -0.8, 0]):  # where there is a floor
-                px, pz = x + math.sin(turn + off) * 0.8, z + math.cos(turn + off) * 0.8
-                floor = [h for h in self.floors(px, pz) if abs(h - y) < 1.5]
-                if floor:
-                    self.place(px, min(floor, key=lambda h: abs(h - y)) + 0.02, pz, turn + off)
+            for k in range(9):  # the blow lands some 25 frames after the button; the enemy walks meanwhile
+                if self.mode or self.life <= 0 or self.u32(foe + 0x120) != foes[0]['life']:
                     break
-            self.press('SQUARE', hold=3, after=5)
-            for _ in range(8):
-                if self.mode or self.u32(foes[0]['address'] + 0x120) != foes[0]['life']:
-                    break
-                self.run(5)
+                if self.u16(PLAYER + 0x104) < 0x60:  # not held by an enemy
+                    self.beside(foe, tries)
+                if k == 0:
+                    self.press('SQUARE', hold=3, after=1)
+                else:
+                    self.run(4)
         return False
 
     def object(self, kind, index):
