@@ -29,7 +29,7 @@ class Game:
             exe = exe or ROOT / 'build/bozo/kuon.exe'
             pathlib.Path(captures).mkdir(parents=True, exist_ok=True)
             args = ['--hidden', '--no-vsync', '--capture-dir', str(captures), *args]
-        exe = exe or ROOT / 'build/bozo/kuon-headless.exe'
+        exe = exe or os.environ.get('KUON_EXE') or ROOT / 'build/bozo/kuon-headless.exe'
         command = [str(exe), '--console', '--frames', '0', '--quiet', *args]
         if state:
             command += ['--load-state', str(state)]

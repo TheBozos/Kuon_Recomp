@@ -160,6 +160,10 @@ namespace kuon::gs
         };
         std::unordered_map<uint64_t, Cached> g_textures;
         uint64_t g_frame = 0; // the frames begun (texture dumps)
+        uint8_t g_trail = 0;          // setTrail
+        uint64_t g_trailDrawn[2] = {}; // the frame each small picture was drawn in
+        constexpr uint8_t kTrailImage = 10; // (and 11)
+        constexpr uint32_t kTrailBlock = 0x2a00;
         bool g_movie = false; // a movie played when these packets were sent (setMovie)
         std::map<std::tuple<uint64_t, uint64_t, uint64_t, uint64_t>, uint64_t> g_texTrace;
 
@@ -1263,6 +1267,14 @@ namespace kuon::gs
                 info.width = std::max(1u, fbw) * 64u;
                 info.height = height;
                 toImage = imageFor(fbp, g_targetInfo);
+                if (fbp == kTrailBlock && (g_trail == 1 || g_trail == 2))
+                {
+                    toImage = static_cast<uint8_t>(kTrailImage + g_trail - 1);
+                    g_trailDrawn[g_trail - 1] = g_frame;
+                    // (Sampled in the next frame, not drawn in it: the renderer has to know its size, or takes a blank one.)
+                    bozo::render::Renderer::instance().setTargetSize(toImage, static_cast<uint16_t>(info.width),
+                                                                     static_cast<uint16_t>(info.height));
+                }
                 targetW = info.width;
                 targetH = info.height;
                 ++g_targetDraws;
@@ -1301,7 +1313,16 @@ namespace kuon::gs
             uint8_t fromImage = 0;
             uint32_t sampledW = 0, sampledH = 0;
             uint32_t base = 0;
-            if (((attrs >> 4) & 1) && !otherScreen && inTarget(tbp, static_cast<uint32_t>(c.tex0 >> 20) & 0x3Fu, &base))
+            if (((attrs >> 4) & 1) && tbp == kTrailBlock && g_trail >= 3)
+            {
+                const uint64_t drawn = g_trailDrawn[g_trail - 3];
+                if (!drawn || drawn > g_frame || drawn + 2 < g_frame) // the effect begins (or a state was loaded): no picture yet
+                    return;
+                fromImage = static_cast<uint8_t>(kTrailImage + g_trail - 3);
+                sampledW = 128;
+                sampledH = 112;
+            }
+            else if (((attrs >> 4) & 1) && !otherScreen && inTarget(tbp, static_cast<uint32_t>(c.tex0 >> 20) & 0x3Fu, &base))
             {
                 ++g_targetDraws;
                 if (traceTargets())
@@ -2134,6 +2155,13 @@ namespace kuon::gs
 
     uint64_t frame() { return g_frame; }
     void setMovie(bool playing) { g_movie = playing; }
+    void setTrail(uint8_t part)
+    {
+        if (part == g_trail)
+            return;
+        flush();
+        g_trail = part;
+    }
     bool hiddenShown(uint16_t object)
     {
         return object < g_hiddenShown.size() && g_hiddenShown[object].load(std::memory_order_relaxed);

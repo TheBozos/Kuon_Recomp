@@ -20,6 +20,10 @@ namespace kuon::gs
     bool hiddenShown(uint16_t object); // whether the last frame kept it (any thread)
     // Whether a movie played when the packets that follow were sent (its pictures are not the game's textures).
     void setMovie(bool playing);
+    // The cutscenes' afterimage (0x185000): the frame drawn small into the buffer at block 0x2a00, and the last frame's
+    // small picture blended over the screen. The game keeps the two in RAM through sceGsExecStoreImage; here each is an
+    // image of the renderer's. 1, 2: the drawing that follows makes small picture 0, 1; 3, 4: it shows picture 0, 1.
+    void setTrail(uint8_t part);
 
     // Widescreen (the Video tab's, or KUON_WIDESCREEN=1 for 16:9, =21:9 or any W:H): the camera's projection widened
     // (kuon_port.cpp) to the picture's shape, and a frame shown in that shape with the 2D narrowed back to its own.

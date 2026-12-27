@@ -188,12 +188,14 @@ namespace kuon
         // (the renderer's frame is taken then), before a save state or a reset, and before the GS's memory is read back.
         // KUON_DRAW_THREAD=0: all on the game thread (comparison); so too while KUON_TRACE_DMA or KUON_TRACE_TADR trace.
         void drawVif(const std::vector<uint32_t> &w);
+        uint8_t g_trail = 0; // the part of the afterimage the transfers now belong to (kuon_gs.h, setTrail)
         struct DrawThread
         {
             struct Job
             {
                 uint32_t channel = 0;
                 bool movie = false; // a movie played when it started (the game thread's, read as it was)
+                uint8_t trail = 0;  // the afterimage's part it draws (setTrail)
                 std::vector<uint32_t> words;
             };
             std::mutex mutex;
@@ -213,6 +215,7 @@ namespace kuon
                     busy = true;
                     lock.unlock();
                     kuon::gs::setMovie(job.movie);
+                    kuon::gs::setTrail(job.trail);
                     if (job.channel == 1u)
                         drawVif(job.words);
                     else
@@ -235,7 +238,7 @@ namespace kuon
                         started = true;
                         std::thread([this] { run(); }).detach();
                     }
-                    jobs.push_back(Job{channel, kuon::moviePlaying(), std::move(words)});
+                    jobs.push_back(Job{channel, kuon::moviePlaying(), g_trail, std::move(words)});
                 }
                 work.notify_one();
             }
@@ -325,6 +328,7 @@ namespace kuon
             if (traceTadr)
                 g_tagTrace = false;
             kuon::gs::setMovie(kuon::moviePlaying());
+            kuon::gs::setTrail(g_trail);
             if (channel == 1u)
                 drawVif(words);
             else
@@ -338,6 +342,8 @@ namespace kuon
                 traceGif(words);
         }
     } // namespace
+
+    void setTrail(uint8_t part) { g_trail = part; }
 
     void drainDrawing()
     {

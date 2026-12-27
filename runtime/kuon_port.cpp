@@ -100,6 +100,30 @@ namespace kuon
             func_0x152020(ram, ctx, rt);
         }
 
+        // The cutscenes' afterimage (0x185000), each frame: 0x184cf0 draws the screen small (128 x 112, block 0x2a00), the
+        // game reads it back to one of two buffers (0xa16c90, by [0x257fec] in turn), sends the other, the last frame's,
+        // to the same block, and 0x184a00 blends it over the screen. The two are images of the renderer's instead.
+        void afterimage(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const R5900Context kept = *ctx;
+            uint32_t turn;
+            std::memcpy(&turn, ram + 0x257fec, 4);
+            turn &= 1u;
+            const auto part = [&](void (*draw)(uint8_t *, R5900Context *, Runtime *), uint8_t trail)
+            {
+                ctx->r[31] = kept.r[31];
+                setTrail(trail);
+                draw(ram, ctx, rt);
+                setTrail(0);
+                return finished(ctx, kept.r[31].uw[0]);
+            };
+            if (!part(func_0x184cf0, static_cast<uint8_t>(1u + turn)))
+                return;
+            const uint32_t next = 1u - turn;
+            std::memcpy(ram + 0x257fec, &next, 4);
+            part(func_0x184a00, static_cast<uint8_t>(3u + next));
+        }
+
         // sceGsPutDrawEnv(env) (0x100cd8): the drawing environment (FRAME, ZBUF, XYOFFSET, SCISSOR, TEST, the clear), a
         // GIF tag and its NLOOP qwords sent through PATH3 (sceGsSwapDBuff, after each frame).
         void gsPutDrawEnv(uint8_t *ram, R5900Context *ctx, Runtime *)
@@ -279,6 +303,7 @@ namespace kuon
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
         r.registerFunction(0x102428, dmaSend);        // sceDmaSend
         r.registerFunction(0x152020, equip);          // a card in a hand that is not there
+        r.registerFunction(0x185000, afterimage);      // the cutscenes' afterimage
         r.registerFunction(0x138110, buildProjection); // the camera's projection (widescreen)
         r.registerFunction(0x135350, isDrawn);         // the camera's hidden scenery (widescreen)
         r.registerFunction(0x137540, drawObject);

@@ -26,6 +26,8 @@ namespace kuon
     // Waits until the drawing thread has read every transfer started so far: before the frame is taken, a save state,
     // or a read of the GS's memory.
     void drainDrawing();
+    // The transfers started from now on are this part of the afterimage effect (kuon_gs.h, setTrail; 0: none).
+    void setTrail(uint8_t part);
     // A movie's pictures are being uploaded (kept out of the texture tools).
     bool moviePlaying();
     // The movie player's display (runtime/kuon_movie.cpp); the main loop runs again: the movie is over.
