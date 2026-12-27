@@ -132,6 +132,72 @@ namespace kuon
             widenCamera(ram); // (the option or the kind of view changed since the projection was built)
             func_0x137a60(ram, ctx, rt);
         }
+
+        // Widescreen: what the camera leaves out. Each fixed camera has a list of the room's objects it does not draw
+        // (0x133b10). In a wide picture the ones outside the 4:3 part are missing at the sides: they are drawn with the rest,
+        // between two VIF MARK codes (which do nothing on the console), and kuon_gs.cpp keeps those the 4:3 part does not show.
+        constexpr uint32_t kObjects = 0x6a1450u, kObjectStride = 0x1c0u, kObjectCount = 768u;
+        bool g_leftOut[kObjectCount] = {};
+
+        uint32_t objectNumber(uint32_t object) { return ((object & 0x1ffffffu) - kObjects) / kObjectStride; }
+
+        // 0x135350(object): whether it is drawn. Asked by the frame's list of objects (0x185da0): the camera's own reason not
+        // to draw it set aside. The others (removed, faded out, behind the camera, another room's) stand.
+        void isDrawn(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t object = ctx->r[4].uw[0] & 0x1ffffffu;
+            const bool list = ctx->r[31].uw[0] == 0x185dc4u;
+            func_0x135350(ram, ctx, rt);
+            const uint32_t number = objectNumber(object);
+            if (!list || object < kObjects || number >= kObjectCount)
+                return;
+            g_leftOut[number] = false;
+            if (ctx->r[2].uw[0] || gs::widescreenAspect() <= 0.0f || ram[object + 2] || ram[0x3a6415] == 4)
+                return;
+            uint32_t model, solid;
+            std::memcpy(&solid, ram + object + 0x10cu, 4);
+            std::memcpy(&model, ram + object + 0x0cu, 4);
+            uint16_t kind;
+            std::memcpy(&kind, ram + ((model + 0xau) & 0x1ffffffu), 2);
+            // Scenery (3) and what opens between two parts of it (4 and 10: 0x13c3f0 hides them when both are).
+            if (!(solid & 0x7fffffffu) || (kind != 3 && kind != 4 && kind != 10))
+                return;
+            g_leftOut[number] = true;
+            ctx->r[2].ud[0] = 1;
+        }
+
+        // 0x133b10(object number): whether the camera draws it. Asked for the flames and other effects tied to an object
+        // (0x14c950): shown with the object at the sides of a wide picture.
+        void cameraDraws(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t number = ctx->r[4].uw[0];
+            const bool effect = ctx->r[31].uw[0] == 0x14c9b0u;
+            func_0x133b10(ram, ctx, rt);
+            if (effect && !ctx->r[2].uw[0] && gs::widescreenAspect() > 0.0f && number < kObjectCount &&
+                gs::hiddenShown(static_cast<uint16_t>(number + 1)))
+                ctx->r[2].ud[0] = 1;
+        }
+
+        // 0x137540(object): its packets, written from [0x257eb0] on.
+        void drawObject(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t number = objectNumber(ctx->r[4].uw[0]);
+            const bool leftOut = number < kObjectCount && g_leftOut[number];
+            const auto mark = [ram](uint32_t code)
+            {
+                uint32_t at;
+                std::memcpy(&at, ram + 0x257eb0u, 4);
+                const uint32_t tag[4] = {0x10000000u, 0, 0x07000000u | code, 0}; // a DMA cnt of no data, its VIF codes
+                std::memcpy(ram + (at & 0x1fffff0u), tag, 16);
+                at += 16;
+                std::memcpy(ram + 0x257eb0u, &at, 4);
+            };
+            if (leftOut)
+                mark(number + 1);
+            func_0x137540(ram, ctx, rt);
+            if (leftOut)
+                mark(0);
+        }
     } // namespace
 
     void install(Runtime &, bozo::port::Registry &r, bozo::libs::Libraries &libraries)
@@ -155,6 +221,9 @@ namespace kuon
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
         r.registerFunction(0x102428, dmaSend);        // sceDmaSend
         r.registerFunction(0x138110, buildProjection); // the camera's projection (widescreen)
+        r.registerFunction(0x135350, isDrawn);         // the camera's hidden scenery (widescreen)
+        r.registerFunction(0x137540, drawObject);
+        r.registerFunction(0x133b10, cameraDraws);
         r.registerFunction(0x137a60, buildView);       // the camera's matrices, each frame (widescreen)
         r.registerFunction(0x1010b8, gsSyncV);        // sceGsSyncV: the frame's end
     }

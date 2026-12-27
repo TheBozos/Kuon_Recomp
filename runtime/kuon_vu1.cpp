@@ -318,6 +318,7 @@ namespace kuon::vu1
         case 0x03: g_vu.base = imm & 0x3ff; break;                                                        // BASE
         case 0x04: g_vu.itops = imm & 0x3ff; break;                                                       // ITOP
         case 0x05: g_vu.mode = imm & 3; break;                                                            // STMOD
+        case 0x07: kuon::gs::setHidden(static_cast<uint16_t>(imm)); break;                                 // MARK (kuon_port.cpp's)
         case 0x14: case 0x15: start(true, imm); break;                                                     // MSCAL, MSCALF
         case 0x17: start(false, 0); break;                                                                 // MSCNT
         case 0x20: if (i < size) g_vu.mask = w[i]; i += 1; break;                                         // STMASK
@@ -350,7 +351,7 @@ namespace kuon::vu1
             i += static_cast<size_t>(pairs) * 2;
             break;
         }
-        default: break; // NOP, MSKPATH3, MARK, FLUSHE, FLUSH, FLUSHA: nothing to wait for natively
+        default: break; // NOP, MSKPATH3, FLUSHE, FLUSH, FLUSHA: nothing to wait for natively
         }
         return i;
     }

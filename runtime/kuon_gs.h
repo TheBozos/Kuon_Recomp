@@ -14,6 +14,10 @@ namespace kuon::gs
     void beginFrame();
     // GIF packets (PATH3: the GIF channel's chain; PATH2: VIF1's DIRECT payloads): tags and their data.
     void packets(const uint8_t *data, size_t bytes, Path path = Path::Direct);
+    // The drawing that follows is an object the game's camera leaves out (kuon_port.cpp): kept only where the 4:3 picture
+    // does not show it. 0: any other drawing.
+    void setHidden(uint16_t object);
+    bool hiddenShown(uint16_t object); // whether the last frame kept it (any thread)
     // Whether a movie played when the packets that follow were sent (its pictures are not the game's textures).
     void setMovie(bool playing);
 

@@ -137,7 +137,7 @@ if(MINGW)
 endif()
 
 if(KUON_WINDOW)
-  add_executable(kuon ${kuon_runtime_sources})
+  add_executable(kuon ${kuon_runtime_sources} runtime/app/kuon_cheats_ui.cpp)
   target_link_libraries(kuon PRIVATE kuon_game bozo_host bozo_app $<$<PLATFORM_ID:Windows>:winmm>)
   target_include_directories(kuon PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${kuon_audio_gen})
   add_dependencies(kuon kuon_native_audio)

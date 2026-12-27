@@ -6,6 +6,8 @@
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/free_host.h"
 #include "bozo/port.h"
+#include "kuon_cheats.h"
+#include "kuon_console.h"
 #include "kuon_functions.h"
 #include "kuon_gs.h"
 #include "kuon_port.h"
@@ -30,7 +32,7 @@ int main(int argc, char **argv)
 {
     bozo::host::FreeOptions options;
     options.framePeriodCycles = 294912000 / 60;
-    bool window = false;
+    bool window = false, console = false;
 #ifdef KUON_WITH_WINDOW
     window = true;
     bozo::app::setIdentity({"Kuon", "Kuon_Recomp", "kuon-recomp", "SLUS_210.07"});
@@ -66,6 +68,8 @@ int main(int argc, char **argv)
             wav = argv[++i];
         else if (a == "--headless")
             window = false;
+        else if (a == "--console") // driven through the standard input (kuon_console.h)
+            console = true;
         else if (a == "--profile-io")
             options.profileIo = true;
         else if (a == "--quiet")
@@ -94,7 +98,7 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "Usage: kuon [--frames N] [--headless] [--elf FILE] [--iso FILE] [--symbols FILE] [--card-dir DIR]\n"
                                  "            [--pad-script FILE] [--wav FILE] [--profile-io] [--quiet] [--dump-ram FILE]\n"
-                                 "            [--load-state FILE] [--save-state FILE --save-state-at N]\n"
+                                 "            [--load-state FILE] [--save-state FILE --save-state-at N] [--console]\n"
                                  "            [--fullscreen] [--no-vsync] [--hidden] [--capture-dir DIR --capture-frame N]\n");
             return a == "--help" ? 0 : 2;
         }
@@ -161,6 +165,7 @@ int main(int argc, char **argv)
                     out.push_back(static_cast<uint32_t>(std::strtoul(s, &end, 16)) & 0x1fffffcu);
             return out;
         }();
+        kuon::cheats::apply(f, d.runtime().memory.ram());
         static std::vector<uint32_t> last(watch.size(), 0xdeadbeefu);
         for (size_t k = 0; k < watch.size(); ++k)
         {
@@ -179,7 +184,11 @@ int main(int argc, char **argv)
         }
 #endif
         pacer.frameEnd();
-        if (f % 60 == 0)
+        if (console)
+            kuon::console::frame(f, d.runtime().memory.ram(),
+                                 {[&](const std::string &path) { host.requestSave(path); },
+                                  [&](const std::string &path) { host.requestLoad(path); }, [&] { host.requestStop(); }});
+        else if (f % 60 == 0)
         {
             static auto before = std::chrono::steady_clock::now();
             const auto now = std::chrono::steady_clock::now();
@@ -188,11 +197,13 @@ int main(int argc, char **argv)
             before = now;
         }
     };
+    if (console)
+        host.libraries().pad.input = kuon::console::pad();
 #ifdef KUON_WITH_WINDOW
     bozo::app::DevicePad devices;
     bozo::app::AudioOptions audioOptions;
     bozo::app::AudioDevice audio(audioOptions);
-    if (window && options.padScript.empty())
+    if (window && !console && options.padScript.empty())
         host.libraries().pad.input = &devices;
     if (window)
         host.onStateMessage = [](bool, const std::string &message) { bozo::app::notify(message); };
@@ -291,6 +302,7 @@ int main(int argc, char **argv)
         if (windowOptions.fullscreen)
             bozo::app::video::edited().mode = bozo::app::video::WindowMode::Borderless;
         windowOptions.videoSettings = true;
+        kuon::cheats::registerMenu();
         bozo::app::Game game;
         game.run = run;
         game.stop = [&] { host.requestStop(); };

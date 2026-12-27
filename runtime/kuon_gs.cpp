@@ -375,9 +375,12 @@ namespace kuon::gs
             float clip[4] = {0, 0, 0, 0};
             bool clipped = false;
             Path path = Path::Direct;
+            uint16_t hidden = 0; // setHidden
             std::vector<Vertex> vertices;
         };
         std::vector<PendingDraw> g_pending;
+        uint16_t g_hidden = 0;
+        std::array<std::atomic<bool>, 1024> g_hiddenShown{};
         Path g_path = Path::Direct; // the packets being read (packets)
 
         void flush()
@@ -390,11 +393,90 @@ namespace kuon::gs
                 std::copy(std::begin(g_batch.clip), std::end(g_batch.clip), std::begin(d.clip));
                 d.clipped = true;
                 d.path = g_batch.path;
+                d.hidden = g_hidden;
                 d.vertices = std::move(g_batch.vertices);
                 g_pending.push_back(std::move(d));
                 ++g_counts.batches;
             }
             g_batch.vertices.clear();
+        }
+
+        // What the game's cameras leave out of a room is of two kinds: the scenery outside the 4:3 picture, which a wider one
+        // needs, and what would stand between the camera and the character. An object is of the second when the middle 4:3 of
+        // the wide picture would show it.
+        void sortHidden(std::vector<PendingDraw> &draws, float aspect)
+        {
+            const float half = g_screenWidth * 0.5f, side = half * (4.0f / 3.0f) / aspect;
+            const float left = half - side, right = half + side;
+            struct Share
+            {
+                double middle = 0.0, all = 0.0;
+            };
+            std::map<uint16_t, Share> shares;
+            // The area of a triangle's part within x0..x1 and the screen's height.
+            const auto within = [](const Vertex *t, float x0, float x1, float y1)
+            {
+                float p[2][12][2];
+                int n = 3, now = 0;
+                for (int i = 0; i < 3; ++i)
+                    p[0][i][0] = t[i].x, p[0][i][1] = t[i].y;
+                const struct { int axis; float at, sign; } edges[4] = {{0, x0, 1}, {0, x1, -1}, {1, 0.0f, 1}, {1, y1, -1}};
+                for (const auto &e : edges)
+                {
+                    int m = 0;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const float *a = p[now][i], *b = p[now][(i + 1) % n];
+                        const float da = (a[e.axis] - e.at) * e.sign, db = (b[e.axis] - e.at) * e.sign;
+                        if (da >= 0)
+                            p[1 - now][m][0] = a[0], p[1 - now][m++][1] = a[1];
+                        if ((da >= 0) != (db >= 0))
+                        {
+                            const float f = da / (da - db);
+                            p[1 - now][m][0] = a[0] + (b[0] - a[0]) * f, p[1 - now][m++][1] = a[1] + (b[1] - a[1]) * f;
+                        }
+                    }
+                    n = m;
+                    now = 1 - now;
+                    if (n < 3)
+                        return 0.0;
+                }
+                double area = 0.0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float *a = p[now][i], *b = p[now][(i + 1) % n];
+                    area += double(a[0]) * b[1] - double(b[0]) * a[1];
+                }
+                return std::fabs(area) * 0.5;
+            };
+            for (const PendingDraw &d : draws)
+                if (d.hidden)
+                    for (size_t i = 0; i + 2 < d.vertices.size(); i += 3)
+                    {
+                        Share &s = shares[d.hidden];
+                        s.middle += within(&d.vertices[i], left, right, g_screenHeight);
+                        s.all += within(&d.vertices[i], 0.0f, g_screenWidth, g_screenHeight);
+                    }
+            for (std::atomic<bool> &shown : g_hiddenShown)
+                shown.store(false, std::memory_order_relaxed);
+            if (shares.empty())
+                return;
+            static const bool trace = std::getenv("KUON_HIDDEN_TRACE") != nullptr;
+            const double middle = double(right - left) * g_screenHeight;
+            const auto left_out = [&](uint16_t object)
+            {
+                const Share &s = shares[object];
+                return s.all <= 0.0 || (s.middle > 0.002 * middle && s.middle > 0.05 * s.all);
+            };
+            for (const auto &[object, share] : shares)
+                if (object < g_hiddenShown.size())
+                    g_hiddenShown[object].store(!left_out(object), std::memory_order_relaxed);
+            if (trace && g_frame % 60 == 0)
+                for (const auto &[object, s] : shares)
+                    std::printf("[kuon:hidden] frame %llu object %u: %.4f of the middle, %.4f of it there: %s\n",
+                                static_cast<unsigned long long>(g_frame), object - 1u, s.middle / middle,
+                                s.all > 0.0 ? s.middle / s.all : 0.0, left_out(object) ? "left out" : "drawn");
+            std::erase_if(draws, [&](const PendingDraw &d) { return d.hidden && left_out(d.hidden); });
         }
 
         void submit()
@@ -448,7 +530,9 @@ namespace kuon::gs
                 const Material &m = d.material;
                 if (d.path == Path::Vu1 || d.vertices.empty() || m.fromFrame || m.target || m.source || m.sampleTarget)
                     continue;
-                if (scene && m.depthTest) // (the CPU's sprites in the world: the spirits' lights, smoke; the HUD tests no depth)
+                // The CPU's sprites in the world (the spirits' lights, smoke, the glare of a lamp) have the depth of their place;
+                // the HUD is drawn at 0 or at the nearest there is, and tests none.
+                if (scene && (m.depthTest || (!d.vertices.empty() && d.vertices[0].z > 0.0f && d.vertices[0].z < 16777215.0f)))
                     continue;
                 const size_t step = d.vertices.size() % 6 == 0 ? 6 : d.vertices.size();
                 // The font is a T4HH texture (the letters in the alpha byte of the first screen).
@@ -1761,6 +1845,8 @@ namespace kuon::gs
                                 v.x = g_screenWidth * 0.5f + (v.x - g_screenWidth * 0.5f) * aspect / (4.0f / 3.0f);
                     }
             if (aspect > 0.0f)
+                sortHidden(g_pending, aspect);
+            if (aspect > 0.0f)
                 adaptHud(g_pending, scene, aspect);
             shown(aspect);
         }
@@ -1790,6 +1876,17 @@ namespace kuon::gs
 
     uint64_t frame() { return g_frame; }
     void setMovie(bool playing) { g_movie = playing; }
+    bool hiddenShown(uint16_t object)
+    {
+        return object < g_hiddenShown.size() && g_hiddenShown[object].load(std::memory_order_relaxed);
+    }
+    void setHidden(uint16_t object)
+    {
+        if (object == g_hidden)
+            return;
+        flush();
+        g_hidden = object;
+    }
 
     void nextFrame()
     {
