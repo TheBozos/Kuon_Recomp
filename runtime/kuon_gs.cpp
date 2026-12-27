@@ -513,7 +513,9 @@ namespace kuon::gs
         // The menu's map in a wide frame: one square picture larger than the screen, then its marks (small quads). It keeps its
         // shape, so that more of it is seen; at its ends it stays at the picture's side, and where it is narrower than the
         // picture its blank paper goes on. The draws it is made of, [first, last); none: an empty range.
-        std::pair<size_t, size_t> placeMap(std::vector<PendingDraw> &draws, float w, float narrow)
+        // Outside the menu such a picture is a still behind a text (the letter each phase begins with): enlarged about the
+        // screen's middle until it fills the width, its top and bottom going over the edges.
+        std::pair<size_t, size_t> placeMap(std::vector<PendingDraw> &draws, float w, float h, float narrow, bool menu)
         {
             const auto box = [](const PendingDraw &d, size_t from) {
                 std::array<float, 4> b{1e9f, 1e9f, -1e9f, -1e9f};
@@ -537,6 +539,12 @@ namespace kuon::gs
             }
             if (first == draws.size())
                 return {0, 0};
+            if (!menu)
+            {
+                for (Vertex &v : draws[first].vertices)
+                    v.y = h * 0.5f + (v.y - h * 0.5f) / narrow;
+                return {first, first + 1};
+            }
             float middle = w * 0.5f; // (where the screen's middle goes)
             const float left = middle + (at[0] - w * 0.5f) * narrow, right = middle + (at[2] - w * 0.5f) * narrow;
             if (left > 0.0f && right > w)
@@ -692,7 +700,7 @@ namespace kuon::gs
             struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph, flat, font; int layer; };
             std::vector<Quad> quads;
             int layer = 0;
-            const auto map = scene ? std::pair<size_t, size_t>{0, 0} : placeMap(draws, w, narrow);
+            const auto map = scene ? std::pair<size_t, size_t>{0, 0} : placeMap(draws, w, g_screenHeight, narrow, g_viewKind.load() == View::Menu);
             for (size_t i = 0; i < draws.size(); ++i)
             {
                 const PendingDraw &d = draws[i];
