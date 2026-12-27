@@ -11,6 +11,7 @@
 #include "kuon_functions.h"
 #include "kuon_gs.h"
 #include "kuon_port.h"
+#include "kuon_menu.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -219,14 +220,20 @@ int main(int argc, char **argv)
             before = now;
         }
     };
+    // Video, Cheats and Close Game in the game's own menus.
+#ifdef KUON_WITH_WINDOW
+    kuon::menu::install({window, [&] { host.requestStop(); }});
+#else
+    kuon::menu::install({false, [&] { host.requestStop(); }});
+#endif
     if (console)
-        host.libraries().pad.input = kuon::console::pad();
+        host.libraries().pad.input = kuon::menu::wrap(kuon::console::pad());
 #ifdef KUON_WITH_WINDOW
     bozo::app::DevicePad devices;
     bozo::app::AudioOptions audioOptions;
     bozo::app::AudioDevice audio(audioOptions);
     if (window && !console && options.padScript.empty())
-        host.libraries().pad.input = &devices;
+        host.libraries().pad.input = kuon::menu::wrap(&devices);
     if (window)
         host.onStateMessage = [](bool, const std::string &message) { bozo::app::notify(message); };
 #endif

@@ -4,6 +4,7 @@
 #include "bozo/port.h"
 #include "bozo/state.h"
 #include <cstdint>
+#include <vector>
 
 namespace kuon
 {
@@ -30,6 +31,8 @@ namespace kuon
     void setTrail(uint8_t part);
     // A movie's pictures are being uploaded (kept out of the texture tools).
     bool moviePlaying();
+    // A GIF chain sent while a movie plays: its subtitles, taken here instead of by the GS reader (kuon_movie.cpp).
+    bool movieSubtitles(uint32_t chain, const std::vector<uint32_t> &words);
     // The movie player's display (runtime/kuon_movie.cpp); the main loop runs again: the movie is over.
     void installMovie(bozo::port::Registry &registry);
     void movieOver();

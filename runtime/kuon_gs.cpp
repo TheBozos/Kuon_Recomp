@@ -32,6 +32,7 @@
 #include <memory>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace kuon::gs
@@ -758,11 +759,14 @@ namespace kuon::gs
                                        ((std::fabs(a.y0 - b.y0) <= 2.0f && std::fabs(a.y1 - b.y1) <= 2.0f) || // (a row: the words of a label)
                                         ((near(a.y1, b.y0) || near(b.y1, a.y0)) &&
                                          std::min(a.x1, b.x1) - std::max(a.x0, b.x0) >= 0.6f * std::min(a.x1 - a.x0, b.x1 - b.x0)));
+                    // (a heading's large letters, set aslant so that their glows overlap)
+                    const auto letter = [](const Quad &q) { return !q.glyph && !q.flat && q.x1 - q.x0 <= 130.0f && q.y1 - q.y0 <= 130.0f; };
+                    const bool heading = !scene && a.draw == b.draw && letter(a) && letter(b) && overlap >= 20.0f && b.x0 <= a.x1 - 2.0f;
                     const bool touch = scene && overlap >= -4.0f && b.x0 <= a.x1 + (a.glyph && b.glyph ? kGap : 0.0f);
-                    if (line || tiles || touch)
+                    if (line || tiles || heading || touch)
                         parent[find(order[oj])] = find(order[oi]);
                 }
-            struct Piece { float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; bool text = true, flat = true; };
+            struct Piece { float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; bool text = true, flat = true, font = false; };
             std::vector<Piece> pieces(quads.size());
             for (size_t i = 0; i < quads.size(); ++i)
             {
@@ -771,6 +775,7 @@ namespace kuon::gs
                 p.y0 = std::min(p.y0, quads[i].y0), p.y1 = std::max(p.y1, quads[i].y1);
                 p.text = p.text && quads[i].glyph;
                 p.flat = p.flat && quads[i].flat;
+                p.font = p.font || quads[i].font;
             }
             // In a menu, the lines of a paragraph (one under the other, no gap) are narrowed about one place, the side they
             // are aligned on: `paragraph` holds it for each of them.
@@ -807,7 +812,16 @@ namespace kuon::gs
                         continue;
                     const float l = left[1] - left[0], r = right[1] - right[0], m = middle[1] - middle[0];
                     const bool side = (l <= 2.5f) != (r <= 2.5f) && std::fabs((left[0] + right[1]) * 0.5f - w * 0.5f) > 3.0f; // (labels under each other)
-                    paragraph[i] = !side && (m <= 5.0f || (m <= l && m <= r)) ? (left[0] + right[1]) * 0.5f : l <= r ? left[0] : right[1];
+                    // Two entries of a list that touch, as long as each other: what of the list lies outside tells.
+                    size_t listed = 0;
+                    for (size_t j : lines)
+                        listed += head(j) != head(i) && pieces[j].font && std::fabs(pieces[j].x0 - left[0]) <= 2.5f &&
+                                  std::fabs((pieces[j].y0 + pieces[j].y1) - (pieces[i].y0 + pieces[i].y1)) < 320.0f &&
+                                  std::fabs((pieces[j].x0 + pieces[j].x1 - left[0] - right[1]) * 0.5f) > 5.0f;
+                    if (l <= 2.5f && listed >= 2)
+                        paragraph[i] = left[0];
+                    else
+                        paragraph[i] = !side && (m <= 5.0f || (m <= l && m <= r)) ? (left[0] + right[1]) * 0.5f : l <= r ? left[0] : right[1];
                 }
             }
             // The long thin pictures of a menu (a frame's sides, a slider) and its plain panels keep their share of the width,
@@ -864,8 +878,9 @@ namespace kuon::gs
                 {
                     int left = 0, right = 0, middle = std::fabs(centre - w * 0.5f) <= 3.0f ? 1 : 0;
                     for (size_t j = 0; j < quads.size(); ++j)
-                        if (j != i && find(j) == j && pieces[j].text &&
-                            (pieces[j].y0 > p.y1 - 6.0f || pieces[j].y1 < p.y0 + 6.0f)) // (another line, not its shadow)
+                        if (j != i && find(j) == j && pieces[j].text && (pieces[j].font || !p.font) && // (not a frame's corner)
+                            (pieces[j].y0 > p.y1 - 6.0f || pieces[j].y1 < p.y0 + 6.0f) && // (another line, not its shadow)
+                            pieces[j].y0 - p.y1 < 100.0f && p.y0 - pieces[j].y1 < 100.0f) // (nor one at the screen's other end)
                         {
                             left += std::fabs(pieces[j].x0 - p.x0) <= 2.0f;
                             right += std::fabs(pieces[j].x1 - p.x1) <= 2.0f;
@@ -903,6 +918,7 @@ namespace kuon::gs
                     if (j == i || find(j) != j || stretched[j] || o.text || larger <= area * 1.05f || larger >= best ||
                         o.x1 - o.x0 > 0.6f * w || (p.text && (o.y1 - o.y0 < 3.0f * (p.y1 - p.y0) || p.x0 < o.x0 || p.x1 > o.x1 || p.y0 < o.y0 || p.y1 > o.y1)) ||
                         cx < o.x0 || cx > o.x1 || cy < o.y0 || cy > o.y1 ||
+                        (std::min(p.x1, o.x1) - std::max(p.x0, o.x0)) * (std::min(p.y1, o.y1) - std::max(p.y0, o.y0)) < 0.6f * area || // (beside it)
                         (p.x1 - p.x0 <= 14.0f && (p.x0 < o.x0 + 2.0f || p.x1 > o.x1 - 2.0f))) // (a frame's side or corner, not on the glow in it)
                         continue;
                     best = larger;
@@ -2062,6 +2078,11 @@ namespace kuon::gs
         }
     }
 
+    static std::vector<uint32_t> g_panel; // setPanel
+    static float g_panelWidth = 640.0f;
+    static bool g_panelSet = false;
+    void drawPanel();
+
     void endFrame()
     {
         flush();
@@ -2157,8 +2178,85 @@ namespace kuon::gs
             g_screenWidth = w, g_screenHeight = h;
         const uint32_t psmz = (g_s.ctx[0].zbuf >> 24) & 0xF;
         g_depthMax = psmz == 0 ? 4294967295.0f : psmz == 1 ? 16777215.0f : 65535.0f;
+        drawPanel();
         bozo::render::Renderer::instance().endFrame();
         g_inFrame = false;
+    }
+
+    void setPanel(std::vector<uint32_t> packets, float width)
+    {
+        g_panel = std::move(packets);
+        g_panelWidth = width;
+        g_panelSet = true;
+    }
+
+    // After the frame's own drawing was handed over: the GS's registers put back after it.
+    void drawPanel()
+    {
+        if (!g_panelSet)
+            return;
+        auto &r = bozo::render::Renderer::instance();
+        bozo::render::Screen screen;
+        screen.originX = 0.0f;
+        screen.originY = 0.0f;
+        screen.width = g_panelWidth;
+        screen.height = 448.0f;
+        if (!g_panel.empty())
+        {
+            const auto kept = g_s;
+            const auto last = g_lastFbp;
+            g_pending.clear();
+            g_queue.clear();
+            packets(reinterpret_cast<const uint8_t *>(g_panel.data()), g_panel.size() * 4);
+            flush();
+            for (const PendingDraw &d : g_pending)
+                r.drawOverlay(d.material, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
+            g_pending.clear();
+            g_queue.clear();
+            g_s = kept;
+            g_lastFbp = last;
+        }
+        else
+            g_panelSet = false; // (an empty overlay once: nothing left on the screen)
+        r.publishOverlay(screen);
+    }
+
+    void movieFrame(std::shared_ptr<const bozo::render::Texture> picture, bool film, const std::vector<uint32_t> &subtitles)
+    {
+        constexpr float kNarrow = 4.0f / 3.0f, kWidth = 640.0f, kHeight = 448.0f, kFilm = 324.0f; // (rows 62 to 385)
+        auto &r = bozo::render::Renderer::instance();
+        const float wanted = widescreenAspect(), aspect = film && wanted > 0.0f ? std::min(wanted, kNarrow * kHeight / kFilm) : 0.0f;
+        const float larger = aspect > 0.0f ? aspect / kNarrow : 1.0f;
+        if (g_inFrame) // the buffers' swaps: registers only
+        {
+            flush();
+            g_pending.clear();
+        }
+        const float width = std::exchange(g_screenWidth, kWidth), height = std::exchange(g_screenHeight, kHeight);
+        beginFrame();
+        bozo::render::Screen screen;
+        screen.originX = 0.0f;
+        screen.originY = 0.0f;
+        screen.width = kWidth;
+        screen.height = kHeight;
+        shown(aspect);
+        if (picture)
+            r.setBackdrop(std::move(picture), screen, 0.0f, kHeight * 0.5f * (1.0f - larger), kWidth, kHeight * larger);
+        if (!subtitles.empty())
+            packets(reinterpret_cast<const uint8_t *>(subtitles.data()), subtitles.size() * 4);
+        flush();
+        for (PendingDraw &d : g_pending)
+        {
+            for (Vertex &v : d.vertices)
+                v.x /= larger; // from the left, as the lines are laid out
+            r.drawOverlay(d.material, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
+        }
+        g_pending.clear();
+        r.publishOverlay(screen);
+        r.endFrame();
+        g_inFrame = false;
+        g_screenWidth = width;
+        g_screenHeight = height;
     }
 
     uint64_t frame() { return g_frame; }

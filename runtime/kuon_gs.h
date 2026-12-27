@@ -4,7 +4,11 @@
 #include <cstdint>
 #include <cstddef>
 
+#include <memory>
+#include <vector>
+
 namespace bozo::state { class Archive; }
+namespace bozo::render { struct Texture; }
 
 namespace kuon::gs
 {
@@ -38,6 +42,12 @@ namespace kuon::gs
     void noteView(float aspect, View view);
     void shown(float aspect);    // the picture about to be presented has this shape (a movie: 0)
     void endFrame();
+    // A movie's field: its picture, with the subtitles' GIF packets over it. The movies are 640 x 448; a film's (all but
+    // the opening) has black bars above and below: a wide picture shows the film as large as fits, the bars cut.
+    void movieFrame(std::shared_ptr<const bozo::render::Texture> picture, bool film, const std::vector<uint32_t> &subtitles);
+    // The port's own pages (kuon_menu.cpp): GIF packets drawn over the frame about to end and those after it, until others
+    // are set (none: nothing). Their coordinates: 448 lines, `width` across the whole picture.
+    void setPanel(std::vector<uint32_t> packets, float width);
     // The frame drawn so far published and the next begun (the game's field wait); packets begin a frame if none is.
     void nextFrame();
     // A PSMCT32 rectangle of the GS's memory as the reader holds it (the game's readbacks: sceGsExecStoreImage).

@@ -3,6 +3,7 @@
 // Each registerFunction(0x...) below is listed for bozo-externals by tools/kuon_overrides_list.py, so a direct call
 // reaches the port's function.
 #include "kuon_port.h"
+#include "kuon_menu.h"
 #include "kuon_cheats.h"
 #include "kuon_functions.h"
 #include "kuon_gs.h"
@@ -68,6 +69,7 @@ namespace kuon
                 static uint64_t frames = 0;
                 movieOver();
                 drainDrawing();
+                menu::frame(ram);
                 gs::nextFrame();
                 gs::report(++frames);
                 vu1::report(frames);

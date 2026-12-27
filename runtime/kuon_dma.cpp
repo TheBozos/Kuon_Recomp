@@ -319,6 +319,8 @@ namespace kuon
                     std::memcpy(w, at(c.madr + 16 * q), 16);
                     words.insert(words.end(), w, w + 4);
                 }
+            if (channel == 2u && chain && movieSubtitles(c.tadr, words))
+                return;
             if (threaded)
             {
                 drawThread().push(channel, std::move(words));
