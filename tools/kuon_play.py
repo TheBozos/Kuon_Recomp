@@ -15,6 +15,7 @@ BUTTONS = {'SELECT': 1, 'L3': 2, 'R3': 4, 'START': 8, 'UP': 0x10, 'RIGHT': 0x20,
            'L2': 0x100, 'R2': 0x200, 'L1': 0x400, 'R1': 0x800, 'TRIANGLE': 0x1000, 'CIRCLE': 0x2000, 'CROSS': 0x4000,
            'SQUARE': 0x8000}
 PLAYER = 0x6b2c50
+HANDS = 0x8fa560  # the two hands' cards or weapon, 12 bytes each
 ENEMIES = range(0x6b2e10, 0x6b8590, 0x1c0)
 KINDS = {0: 0x6a1450, 1: 0x6a1450 + 0x30 * 0x1c0, 2: 0x6a1450 + 0xa1 * 0x1c0, 7: 0x6a1450 + 0x90 * 0x1c0}
 
@@ -321,6 +322,7 @@ class Game:
     def fight(self, limit=1500):
         """Strikes the enemies one after the other (with the one-hit cheat on) until none is left."""
         start, tries, tried = self.frame, 0, {}
+        self.write(HANDS, bytes(24))  # no cards in the hands: the button strikes
         while self.frame - start < limit and self.mode == 0 and self.life > 0:
             foes = [e for e in self.enemies() if e['life'] > 0]
             if not foes:
@@ -331,6 +333,7 @@ class Game:
             tried[foes[0]['i']] = tried.get(foes[0]['i'], 0) + 1
             foe = foes[0]['address']
             tries += 1
+            self.press('CROSS', hold=2, after=2)  # an explanation box stops the game until then
             for k in range(9):  # the blow lands some 25 frames after the button; the enemy walks meanwhile
                 if self.mode or self.life <= 0 or self.u32(foe + 0x120) != foes[0]['life']:
                     break

@@ -240,14 +240,15 @@ namespace kuon
         }
 
         // 0x133b10(object number): whether the camera draws it. Asked for the flames and other effects tied to an object
-        // (0x14c950): shown with the object at the sides of a wide picture.
+        // (0x14c950): shown with the object at the sides of a wide picture. And for the part of the room an enemy stands on
+        // (0x15f580), without which it is neither drawn nor hit: a wide picture shows it, so the enemy is there too.
         void cameraDraws(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t number = ctx->r[4].uw[0];
             const uint32_t caller = ctx->r[31].uw[0];
-            const bool effect = caller == 0x14c9b0u;
+            const bool follows = caller == 0x14c9b0u || caller == 0x15f618u;
             func_0x133b10(ram, ctx, rt);
-            if (effect && finished(ctx, caller) && !ctx->r[2].uw[0] && gs::widescreenAspect() > 0.0f && number < kObjectCount &&
+            if (follows && finished(ctx, caller) && !ctx->r[2].uw[0] && gs::widescreenAspect() > 0.0f && number < kObjectCount &&
                 gs::hiddenShown(static_cast<uint16_t>(number + 1)))
                 ctx->r[2].ud[0] = 1;
         }

@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import kuon_scb
-from kuon_play import Ended, Game
+from kuon_play import KINDS, Ended, Game
 
 STORY = {*range(1, 300), *range(1000, 2048)}  # the story's flags (the others: what a room looks like, sounds, counters)
 
@@ -157,6 +157,32 @@ class Explorer:
                 return g.room != before
         return False
 
+    def face_enemies(self):
+        """To a camera that draws the part of the room an enemy stands on: until then the game lets no blow reach it (0x15f580)."""
+        g = self.g
+        for e in g.enemies():
+            area = (g.u32(e['address'] + 0x138) - KINDS[0]) // 0x1c0
+            if e['life'] <= 0 or not g.u8(e['address'] + 3) or not 0 <= area < 0x20:
+                continue
+            cams = self.cameras()
+            good = {c for c in cams if not g.u8(0x322470 + c * 0x30 + area + 0x10)}
+            way, queue, goal = {g.camera: None}, [g.camera], None
+            while queue and goal is None:
+                c = queue.pop(0)
+                if c in good:
+                    goal = c
+                for a in cams.get(c, []):
+                    if a['room'] in (0xffff, g.room) and a['camera'] not in way and a['camera'] in cams:
+                        way[a['camera']] = (c, a)
+                        queue.append(a['camera'])
+            path = []
+            while goal is not None and way[goal]:
+                goal, a = way[goal]
+                path.append(a)
+            for a in reversed(path):
+                if self.cross(a) != 'camera':
+                    return
+
     def exits(self):
         room, there = self.g.room, {r for r, _ in self.scripts}  # room 5 has an exit to a room 7 the disc lacks
         return sorted({(a['room'], a['camera']) for areas in self.cameras().values() for a in areas
@@ -276,7 +302,8 @@ class Explorer:
         room = g.room
         if any(e['life'] > 0 for e in g.enemies()) and self.tried.get((room, 'f'), 0) < 3:
             self.tried[room, 'f'] = self.tried.get((room, 'f'), 0) + 1
-            won = g.fight()
+            self.face_enemies()
+            won = g.mode == 0 and g.fight()
             self.say(f'{self.steps:4} f{g.frame} room {room} fight', 'won' if won else 'not won', [(e['model'], e['life']) for e in g.enemies()])
             self.settle()
             self.changes('fight')
