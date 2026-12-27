@@ -522,7 +522,7 @@ namespace kuon::gs
             const float w = g_screenWidth, narrow = (4.0f / 3.0f) / aspect;
             const float inset = hudCentred() && aspect > 16.0f / 9.0f ? w * 0.5f * (1.0f - (16.0f / 9.0f) / aspect) : 0.0f;
             static const bool traced = std::getenv("KUON_HUD_TRACE") != nullptr;
-            struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph; };
+            struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph, flat; };
             std::vector<Quad> quads;
             for (size_t i = 0; i < draws.size(); ++i)
             {
@@ -539,7 +539,7 @@ namespace kuon::gs
                 const bool font = m.textured && ((m.tex0 >> 20) & 0x3F) == 0x2c;
                 for (size_t k = 0; k < d.vertices.size(); k += step)
                 {
-                    Quad q{i, k, step, 1e9f, 1e9f, -1e9f, -1e9f, false};
+                    Quad q{i, k, step, 1e9f, 1e9f, -1e9f, -1e9f, false, !m.textured};
                     for (size_t j = k; j < k + step; ++j)
                     {
                         const Vertex &v = d.vertices[j];
@@ -574,7 +574,7 @@ namespace kuon::gs
                     if (line || tiles || touch)
                         parent[find(order[oj])] = find(order[oi]);
                 }
-            struct Piece { float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; bool text = true; };
+            struct Piece { float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; bool text = true, flat = true; };
             std::vector<Piece> pieces(quads.size());
             for (size_t i = 0; i < quads.size(); ++i)
             {
@@ -582,10 +582,64 @@ namespace kuon::gs
                 p.x0 = std::min(p.x0, quads[i].x0), p.x1 = std::max(p.x1, quads[i].x1);
                 p.y0 = std::min(p.y0, quads[i].y0), p.y1 = std::max(p.y1, quads[i].y1);
                 p.text = p.text && quads[i].glyph;
+                p.flat = p.flat && quads[i].flat;
             }
+            // In a menu, the lines of a paragraph (one under the other, no gap) are narrowed about one place, the side they
+            // are aligned on: `paragraph` holds it for each of them.
+            std::vector<float> paragraph(quads.size(), std::numeric_limits<float>::quiet_NaN());
+            if (!scene)
+            {
+                std::vector<size_t> lines, group(quads.size());
+                for (size_t i = 0; i < quads.size(); ++i)
+                    if (group[i] = i; find(i) == i && pieces[i].text)
+                        lines.push_back(i);
+                const auto head = [&](size_t i) { while (group[i] != i) i = group[i]; return i; };
+                for (size_t i : lines)
+                    for (size_t j : lines)
+                    {
+                        const Piece &a = pieces[i], &b = pieces[j];
+                        const float shared = std::min(a.x1, b.x1) - std::max(a.x0, b.x0);
+                        if (i != j && b.y0 > a.y0 && std::fabs(b.y0 - a.y1) <= (b.y0 > a.y1 ? 1.5f : 4.0f) &&
+                            shared >= 0.6f * std::min(a.x1 - a.x0, b.x1 - b.x0))
+                            group[head(j)] = head(i);
+                    }
+                for (size_t i : lines)
+                {
+                    float left[2]{1e9f, -1e9f}, right[2]{1e9f, -1e9f}, middle[2]{1e9f, -1e9f};
+                    size_t count = 0;
+                    const auto widen = [](float (&range)[2], float v) { range[0] = std::min(range[0], v), range[1] = std::max(range[1], v); };
+                    for (size_t j : lines)
+                        if (head(j) == head(i))
+                        {
+                            widen(left, pieces[j].x0), widen(right, pieces[j].x1);
+                            widen(middle, (pieces[j].x0 + pieces[j].x1) * 0.5f);
+                            ++count;
+                        }
+                    if (count < 2)
+                        continue;
+                    const float l = left[1] - left[0], r = right[1] - right[0], m = middle[1] - middle[0];
+                    paragraph[i] = m <= 5.0f || (m <= l && m <= r) ? (left[0] + right[1]) * 0.5f : l <= r ? left[0] : right[1];
+                }
+            }
+            // The long thin pictures of a menu (a frame's sides, a slider) and its plain panels keep their share of the width,
+            // so that the knob stays on its slider and the text on its panel; a side's ends follow the corners they touch.
+            const auto bar = [&](const Piece &p) {
+                return !scene && !p.text && (p.flat || (p.y1 - p.y0 <= 14.0f && p.x1 - p.x0 >= 4.0f * (p.y1 - p.y0) && p.x1 - p.x0 >= 60.0f));
+            };
+            const auto backing = [&](const Piece &p) { // (what fills a frame: it reaches from its top side to its bottom one)
+                size_t sides = 0;
+                for (size_t j = 0; j < quads.size() && !scene && !p.text; ++j)
+                {
+                    const Piece &b = pieces[j];
+                    sides += find(j) == j && bar(b) && !b.flat && std::fabs(b.x0 - p.x0) <= 12.0f && std::fabs(b.x1 - p.x1) <= 12.0f &&
+                             b.y0 >= p.y0 - 2.0f && b.y1 <= p.y1 + 2.0f && std::min(b.y0 - p.y0, p.y1 - b.y1) <= 4.0f;
+                }
+                return sides >= 2;
+            };
             // Where a piece is narrowed about (anchor) and where that point goes (to); a NaN anchor: stretched.
             std::vector<std::pair<float, float>> places(quads.size());
             std::vector<bool> stretched(quads.size());
+            std::vector<std::pair<float, float>> ends(quads.size()); // (a stretched bar's)
             for (size_t i = 0; i < quads.size(); ++i)
             {
                 if (find(i) != i)
@@ -594,7 +648,24 @@ namespace kuon::gs
                 const float centre = (p.x0 + p.x1) * 0.5f, at = centre / w;
                 float anchor = centre, to = centre;
                 if (p.x1 - p.x0 >= 0.95f * w && !p.text)
-                    anchor = std::numeric_limits<float>::quiet_NaN();
+                    anchor = std::numeric_limits<float>::quiet_NaN(), ends[i] = {p.x0, p.x1};
+                else if (bar(p) || backing(p))
+                {
+                    anchor = std::numeric_limits<float>::quiet_NaN(), ends[i] = {p.x0, p.x1};
+                    for (size_t j = 0; j < quads.size() && p.y1 - p.y0 <= 14.0f; ++j)
+                    {
+                        const Piece &c = pieces[j]; // a corner
+                        if (find(j) != j || c.x1 - c.x0 > 14.0f || c.y1 - c.y0 > 14.0f || c.y0 > p.y1 || c.y1 < p.y0)
+                            continue;
+                        const float shrunk = (c.x1 - c.x0) * 0.5f * (1.0f - narrow);
+                        if (std::fabs(c.x1 - p.x0) <= 3.0f)
+                            ends[i].first = p.x0 - shrunk;
+                        if (std::fabs(c.x0 - p.x1) <= 3.0f)
+                            ends[i].second = p.x1 + shrunk;
+                    }
+                }
+                else if (!std::isnan(paragraph[i]))
+                    anchor = to = paragraph[i];
                 else if (scene)
                 {
                     anchor = at < 0.4f ? 0.0f : at > 0.6f ? w : w * 0.5f;
@@ -642,7 +713,8 @@ namespace kuon::gs
                     const float larger = (o.x1 - o.x0) * (o.y1 - o.y0);
                     if (j == i || find(j) != j || stretched[j] || o.text || larger <= area * 1.05f || larger >= best ||
                         o.x1 - o.x0 > 0.6f * w || (p.text && (o.y1 - o.y0 < 3.0f * (p.y1 - p.y0) || p.x0 < o.x0 || p.x1 > o.x1 || p.y0 < o.y0 || p.y1 > o.y1)) ||
-                        cx < o.x0 || cx > o.x1 || cy < o.y0 || cy > o.y1)
+                        cx < o.x0 || cx > o.x1 || cy < o.y0 || cy > o.y1 ||
+                        (p.x1 - p.x0 <= 14.0f && (p.x0 < o.x0 + 2.0f || p.x1 > o.x1 - 2.0f))) // (a frame's side or corner, not on the glow in it)
                         continue;
                     best = larger;
                     on[i] = j;
@@ -654,9 +726,16 @@ namespace kuon::gs
                 while (on[piece] != piece) // (always to a larger one)
                     piece = on[piece];
                 const auto [anchor, to] = places[piece];
-                if (std::isnan(anchor))
-                    continue;
                 PendingDraw &d = draws[quads[i].draw];
+                if (std::isnan(anchor))
+                {
+                    const Piece &p = pieces[piece];
+                    const auto [first, last] = ends[piece];
+                    if ((first != p.x0 || last != p.x1) && find(i) == piece)
+                        for (size_t k = quads[i].first; k < quads[i].first + quads[i].count; ++k)
+                            d.vertices[k].x = first + (d.vertices[k].x - p.x0) * (last - first) / (p.x1 - p.x0);
+                    continue;
+                }
                 for (size_t k = quads[i].first; k < quads[i].first + quads[i].count; ++k)
                     d.vertices[k].x = to + (d.vertices[k].x - anchor) * narrow;
                 if (scene && i == find(i)) // (a draw's clip narrower than the screen follows its piece)
