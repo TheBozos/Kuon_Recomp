@@ -14,9 +14,9 @@ namespace kuon::cheats
         std::string placeName(int map)
         {
             char text[96];
-            const char *name = roomName(map);
-            if (*name)
-                std::snprintf(text, sizeof text, "%s (%d)", name, map);
+            const std::string name = roomName(map);
+            if (!name.empty())
+                std::snprintf(text, sizeof text, "%s (%d)", name.c_str(), map);
             else
                 std::snprintf(text, sizeof text, "Room %d", map);
             return text;
@@ -53,13 +53,13 @@ namespace kuon::cheats
             {
                 if (picked >= static_cast<int>(list.size()))
                     picked = 0;
-                const auto label = [&](int i) { return list[i].name + "  x" + std::to_string(list[i].count) + "##" + std::to_string(list[i].id); };
+                const auto label = [&](int i) { return list[i].name + "  x" + std::to_string(list[i].count); };
                 ui::beginRow("Item", "A weapon, card, key or writing to put in the inventory.");
                 ImGui::SetNextItemWidth(ui::rowWidth());
                 if (ImGui::BeginCombo("##item", label(picked).c_str()))
                 {
                     for (int i = 0; i < static_cast<int>(list.size()); ++i)
-                        if (ImGui::Selectable(label(i).c_str(), i == picked))
+                        if (ImGui::Selectable((label(i) + "##" + std::to_string(list[i].id)).c_str(), i == picked))
                             picked = i;
                     ImGui::EndCombo();
                 }

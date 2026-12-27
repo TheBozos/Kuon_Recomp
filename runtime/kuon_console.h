@@ -7,6 +7,7 @@
 //   write <addr> <bytes>       bytes into it
 //   warp <map> <entry>, cheat <0-3> <0|1>, give <item>     kuon_cheats.h
 //   save <file>, load <file>   a save state, made or taken at the next frame
+//   shot                       a picture of the frame shown ("> shot <file>"; the window's runs, with --capture-dir)
 //   quit
 // The numbers of addresses are hexadecimal, the others decimal.
 #pragma once
@@ -21,6 +22,7 @@ namespace kuon::console
     {
         std::function<void(const std::string &)> save, load;
         std::function<void()> stop;
+        std::function<std::string()> shot; // a picture of the frame shown (a hidden window's run): its file, "" without one
     };
     // The controller the console holds.
     bozo::libs::PadInput *pad();

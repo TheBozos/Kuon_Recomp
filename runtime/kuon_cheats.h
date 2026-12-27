@@ -33,7 +33,7 @@ namespace kuon::cheats
     extern const Warp kWarps[];
     extern const size_t kWarpCount;
     // The room's name as the game shows it ("" when unknown).
-    const char *roomName(int map);
+    std::string roomName(int map);
     // A room change made at the next frame the character is under control (not in an event, a menu or a load).
     void requestWarp(int map, int entry);
     // The room the game is in; -1 outside of play.

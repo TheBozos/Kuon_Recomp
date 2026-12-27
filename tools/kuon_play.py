@@ -8,6 +8,7 @@ import os
 import pathlib
 import struct
 import subprocess
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUTTONS = {'SELECT': 1, 'L3': 2, 'R3': 4, 'START': 8, 'UP': 0x10, 'RIGHT': 0x20, 'DOWN': 0x40, 'LEFT': 0x80,
@@ -23,7 +24,11 @@ class Ended(Exception):
 
 
 class Game:
-    def __init__(self, state=None, args=(), env=None, exe=None, log=None):
+    def __init__(self, state=None, args=(), env=None, exe=None, log=None, captures=None):
+        if captures:
+            exe = exe or ROOT / 'build/bozo/kuon.exe'
+            pathlib.Path(captures).mkdir(parents=True, exist_ok=True)
+            args = ['--hidden', '--no-vsync', '--capture-dir', str(captures), *args]
         exe = exe or ROOT / 'build/bozo/kuon-headless.exe'
         command = [str(exe), '--console', '--frames', '0', '--quiet', *args]
         if state:
@@ -97,6 +102,19 @@ class Game:
 
     def floats(self, a, n):
         return struct.unpack(f'<{n}f', self.read(a, 4 * n))
+
+    def shot(self, name):
+        """The frame shown, as name.png in the folder given as captures (the window build, hidden)."""
+        self.run(3)
+        self.send('shot')
+        path = pathlib.Path(self._answer().split(' ', 1)[1])
+        for _ in range(200):
+            time.sleep(0.02)
+            if path.exists() and path.read_bytes()[-8:-4] == b'IEND':
+                break
+        out = path.parent / f'{name}.png'
+        path.replace(out)
+        return out
 
     def save(self, path):
         self.send(f'save {path}')
@@ -180,6 +198,75 @@ class Game:
             out.append(dict(i=i, at=(x, y, z), turn=turn, id=p[1], kind=p[2], type=p[3], a=p[4], b=p[5], reach=reach,
                             angle=angle, sets=p[8], done=p[9], needs=p[14], raw=p))
         return out
+
+    def index(self, kind, ident):
+        """An object's place in its kind's list, from the number scripts and action points know it by (0x14eae0)."""
+        room = self.u32(0x257f50)
+        count, = struct.unpack('<H', self.read(room + 0x10 + 2 * kind, 2))
+        raw = self.read(self.u32(room + 0x40 + 4 * kind), count * 0x50)
+        for i in range(count):
+            par, = struct.unpack_from('<I', raw, i * 0x50 + 0x38)
+            if self.u32(par) == ident:
+                return i
+        return None
+
+    def target(self, a):
+        """Where an action point is now and the way it faces (its object's place); None when the object is gone."""
+        if a['kind'] not in (1, 2, 7):
+            return a['at'], a['turn']
+        i = self.index(a['kind'], a['id'])
+        if i is None:
+            return None
+        base = KINDS[a['kind']] + i * 0x1c0
+        if not self.u8(base):
+            return None
+        x, y, z, _, _, turn = self.floats(base + 0x20, 6)
+        return (x, y, z), turn
+
+    def usable(self, a):
+        return not (a['done'] and self.flag(a['done'])) and not (a['needs'] and not self.flag(a['needs']))
+
+    def in_reach(self, a, at, turn):
+        """The game's own test (0x14dc10) at the character's place."""
+        x, y, z, facing = self.where()
+        dx, dy, dz = at[0] - x, at[1] - y, at[2] - z
+        far = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if far > a['reach']:
+            return False
+        heading = math.atan2(-dx, -dz)
+        side = abs(math.remainder(turn - heading - math.pi, 2 * math.pi))
+        look = abs(math.remainder(facing - heading, 2 * math.pi))
+        return side <= math.radians(a['angle']) and (look <= math.pi / 4 or (a['type'] in (1, 2) and far <= 0.2))
+
+    def approach(self, a):
+        """The character put in front of an action point, facing it, where the game would let them use it."""
+        found = self.target(a)
+        if not found:
+            return False
+        (x, y, z), turn = found
+        back = self.where()
+        sides = [0.0] + [s * k * math.pi / 8 for k in range(1, 9) for s in (1, -1)]
+        for share in (0.6, 0.85, 0.35, 0.1):
+            for off in sides:
+                if abs(off) > math.radians(a['angle']):
+                    continue
+                heading = turn + math.pi + off
+                d = a['reach'] * share
+                px, pz = x + math.sin(heading) * d, z + math.cos(heading) * d
+                for py in (y, back[1]):
+                    self.place(px, py + 0.02, pz, heading)
+                    self.run(3)
+                    if self.in_reach(a, (x, y, z), turn):
+                        return True
+        self.place(*back)
+        return False
+
+    def use(self, a):
+        """Uses an action point: True when the button was pressed within reach."""
+        if not self.usable(a) or not self.approach(a):
+            return False
+        self.press('CROSS', hold=3, after=3)
+        return True
 
     def object(self, kind, index):
         raw = self.read(KINDS[kind] + index * 0x1c0, 0x40)

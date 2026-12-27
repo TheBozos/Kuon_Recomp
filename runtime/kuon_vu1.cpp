@@ -96,6 +96,8 @@ namespace kuon::vu1
             return found;
         }
 
+        uint32_t g_mark = 0; // the last MARK
+
         // XGKICK: the GIF packets from the qword up to the one with EOP, to the GS reader (PATH1).
         void kick(Vu1Io &io, uint32_t qword)
         {
@@ -112,6 +114,15 @@ namespace kuon::vu1
                 if (!nreg)
                     nreg = 16;
                 const uint32_t qwords = 1u + (flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop);
+                // More than the whole of VU1's memory: no packet but what lay there (the GIF would take it round and round).
+                if (qwords > 1024u || packet.size() / 16u + qwords > 1024u)
+                {
+                    static const bool trace = std::getenv("KUON_TRACE_VU1") != nullptr;
+                    if (trace)
+                        std::printf("[kuon:vu1] a packet of %u qwords at 0x%x (start 0x%x, tag %016llx, top %x, object mark %u)\n",
+                                    qwords, at, qword & 0x3ffu, static_cast<unsigned long long>(tag[0]), g_vu.top, g_mark);
+                    return;
+                }
                 for (uint32_t k = 0; k < qwords; ++k)
                 {
                     packet.insert(packet.end(), io.mem + at * 16u, io.mem + at * 16u + 16u);
@@ -318,7 +329,7 @@ namespace kuon::vu1
         case 0x03: g_vu.base = imm & 0x3ff; break;                                                        // BASE
         case 0x04: g_vu.itops = imm & 0x3ff; break;                                                       // ITOP
         case 0x05: g_vu.mode = imm & 3; break;                                                            // STMOD
-        case 0x07: kuon::gs::setHidden(static_cast<uint16_t>(imm)); break;                                 // MARK (kuon_port.cpp's)
+        case 0x07: kuon::gs::setHidden(static_cast<uint16_t>(g_mark = imm)); break;                        // MARK (kuon_port.cpp's)
         case 0x14: case 0x15: start(true, imm); break;                                                     // MSCAL, MSCALF
         case 0x17: start(false, 0); break;                                                                 // MSCNT
         case 0x20: if (i < size) g_vu.mask = w[i]; i += 1; break;                                         // STMASK

@@ -100,6 +100,8 @@ namespace kuon::console
                 in >> path;
                 (command == "save" ? host.save : host.load)(path);
             }
+            else if (command == "shot")
+                std::printf("> shot %s\n", host.shot ? host.shot().c_str() : "");
             else if (command == "quit")
             {
                 g_ended = true;

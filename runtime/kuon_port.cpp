@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace kuon
 {
@@ -22,6 +23,11 @@ namespace kuon
             ctx->pc = ctx->r[31].uw[0];
         }
 
+        // Whether a generated function called by an override came back finished. The game's threads switch inside functions:
+        // a switched one returns at once, with its place in ctx, and goes on later from there without the override, so
+        // nothing of the context is the override's to read or write then.
+        bool finished(const R5900Context *ctx, uint32_t caller) { return ctx->pc == caller && !ctx->leaving; }
+
         // libcdvd 2.8 has two disc-ready calls: sceCdDiskReady (0x11b670, answered by BozoEngine) and the new one
         // (0x11b868, "NEW DiskReady Call", server 0x8000059c) the stream code calls. Always ready (2, SCECdComplete).
         void cdDiskReadyNew(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 2); }
@@ -29,6 +35,26 @@ namespace kuon
         // libdev's resets and control bits of VIF0, VIF1, VU0 and VU1 (the boot, 0x13ab40 and 0x141e00): there is no VIF
         // FIFO and no vector unit to reset. The programs of VU1 run as translated C++ (runtime/kuon_vu1.cpp).
         void nothingToReset(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 0); }
+
+        bozo::libs::Libraries *g_libraries = nullptr;
+
+        // sceMcGetDir (0x11d108): a name without a wildcard that is not in its folder is 0 entries; -4 is for a folder
+        // that is not there. BozoEngine 0.7.106 answers -4 to both, and the game's save and load screens take any
+        // negative result for a bad card ("Check failed!", 0x145d90), so a card without a save was refused.
+        void mcGetDir(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            std::string name;
+            for (uint32_t a = ctx->r[6].uw[0] & 0x1FFFFFFu; ram[a] && name.size() < 256; ++a)
+                name.push_back(static_cast<char>(ram[a]));
+            const uint32_t port = ctx->r[4].uw[0];
+            bozo::port::callLibrary(rt, ctx, 0x11d108);
+            if (!g_libraries || port > 1 || !g_libraries->mc.pending || g_libraries->mc.result != -4)
+                return;
+            const size_t start = name.find_first_not_of('/'), slash = name.rfind('/');
+            const bool inRoot = slash == std::string::npos || slash < start;
+            if (inRoot || g_libraries->mc.card(static_cast<int>(port)).exists(name.substr(start, slash - start)))
+                g_libraries->mc.result = 0;
+        }
 
         // sceGsSyncV (0x1010b8): the wait for the next vblank (Libraries::syncVWaitsForVblank). The main loop's
         // (0x137870 waits, then swaps the buffers) is the end of a game frame: what was drawn so far is the frame. The
@@ -114,8 +140,9 @@ namespace kuon
         void buildProjection(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
             const bool camera = (ctx->r[4].uw[0] & 0x1fffffffu) == kCamera + 0x270u;
+            const uint32_t caller = ctx->r[31].uw[0];
             func_0x138110(ram, ctx, rt);
-            if (camera)
+            if (camera && finished(ctx, caller)) // (else the next view does it)
                 widenCamera(ram);
         }
 
@@ -146,12 +173,13 @@ namespace kuon
         void isDrawn(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t object = ctx->r[4].uw[0] & 0x1ffffffu;
-            const bool list = ctx->r[31].uw[0] == 0x185dc4u;
+            const uint32_t number = objectNumber(object), caller = ctx->r[31].uw[0];
+            const bool listed = caller == 0x185dc4u && object >= kObjects && number < kObjectCount;
+            if (listed)
+                g_leftOut[number] = false;
             func_0x135350(ram, ctx, rt);
-            const uint32_t number = objectNumber(object);
-            if (!list || object < kObjects || number >= kObjectCount)
+            if (!listed || !finished(ctx, caller))
                 return;
-            g_leftOut[number] = false;
             if (ctx->r[2].uw[0] || gs::widescreenAspect() <= 0.0f || ram[object + 2] || ram[0x3a6415] == 4)
                 return;
             uint32_t model, solid;
@@ -171,17 +199,20 @@ namespace kuon
         void cameraDraws(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t number = ctx->r[4].uw[0];
-            const bool effect = ctx->r[31].uw[0] == 0x14c9b0u;
+            const uint32_t caller = ctx->r[31].uw[0];
+            const bool effect = caller == 0x14c9b0u;
             func_0x133b10(ram, ctx, rt);
-            if (effect && !ctx->r[2].uw[0] && gs::widescreenAspect() > 0.0f && number < kObjectCount &&
+            if (effect && finished(ctx, caller) && !ctx->r[2].uw[0] && gs::widescreenAspect() > 0.0f && number < kObjectCount &&
                 gs::hiddenShown(static_cast<uint16_t>(number + 1)))
                 ctx->r[2].ud[0] = 1;
         }
 
-        // 0x137540(object): its packets, written from [0x257eb0] on.
+        // 0x137540(object): its packets, written from [0x257eb0] on. An object's closing mark is written after it, or before
+        // the next one when the game's thread was switched inside it.
         void drawObject(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
-            const uint32_t number = objectNumber(ctx->r[4].uw[0]);
+            static bool open = false;
+            const uint32_t number = objectNumber(ctx->r[4].uw[0]), caller = ctx->r[31].uw[0];
             const bool leftOut = number < kObjectCount && g_leftOut[number];
             const auto mark = [ram](uint32_t code)
             {
@@ -192,16 +223,21 @@ namespace kuon
                 at += 16;
                 std::memcpy(ram + 0x257eb0u, &at, 4);
             };
-            if (leftOut)
-                mark(number + 1);
+            if (leftOut || open)
+                mark(leftOut ? number + 1 : 0);
+            open = leftOut;
             func_0x137540(ram, ctx, rt);
-            if (leftOut)
+            if (leftOut && finished(ctx, caller))
+            {
                 mark(0);
+                open = false;
+            }
         }
     } // namespace
 
     void install(Runtime &, bozo::port::Registry &r, bozo::libs::Libraries &libraries)
     {
+        g_libraries = &libraries;
         libraries.syncVWaitsForVblank = true;
         // libmpeg as the SDK lays it out and runs it: the player is Sony's sample (kuon_movie.cpp), whose callbacks take
         // the locks its other threads hold. The engine's default is another game's layout, which writes each callback's
@@ -212,6 +248,7 @@ namespace kuon
         installModuleLoads(r);
         installSif(r);
         r.registerFunction(0x11b868, cdDiskReadyNew); // libcdvd's new sceCdDiskReady
+        r.registerFunction(0x11d108, mcGetDir);       // sceMcGetDir: 0 for a name that is not there
         r.registerFunction(0x102d40, nothingToReset); // sceDevVif0Reset (VIF0_FBRST = 1, VIF0_ERR = 6)
         r.registerFunction(0x103070, nothingToReset); // sceDevVif1Reset (VIF1_FBRST = 1, VIF1_ERR = 6)
         r.registerFunction(0x1028a0, nothingToReset); // sceDevVu1Reset (FBRST |= 0x200)

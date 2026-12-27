@@ -23,6 +23,7 @@ namespace kuon::cheats
         constexpr uint32_t kCounts = 0xa2fcb0u;      // [group][number]: the count, bit 7 "new"
         constexpr uint32_t kItemTable = 0xa30e60u;   // 16 bytes each, 128 a group: +0 the id, +4 its name (UTF-16)
         constexpr uint32_t kCardSlots = 0x8fa560u;   // the two cards in hand: 12 bytes each, +0 set, +2 the count, +4 the card
+        constexpr uint32_t kRoomNames = 0xae6cb6u;   // the message file's 45 room names (UTF-16), always loaded there
         constexpr int kGroups = 5, kNumbers = 128;   // 1 things, 2 writings, 3 cards, 4 weapons
 
         std::atomic<bool> g_on[4];
@@ -31,6 +32,7 @@ namespace kuon::cheats
         int g_warp = -1;    // map << 8 | entry
         std::vector<uint16_t> g_gifts;
         std::vector<Item> g_items;
+        std::vector<std::string> g_roomNames; // by map
 
         uint32_t word(const uint8_t *ram, uint32_t at)
         {
@@ -142,7 +144,11 @@ namespace kuon::cheats
     bool enabled(Cheat cheat) { return g_on[int(cheat)]; }
     void setEnabled(Cheat cheat, bool on) { g_on[int(cheat)] = on; }
     int room() { return g_room; }
-    const char *roomName(int) { return ""; }
+    std::string roomName(int map)
+    {
+        const std::lock_guard lock(g_mutex);
+        return map >= 0 && map < static_cast<int>(g_roomNames.size()) ? g_roomNames[map] : std::string();
+    }
 
     void requestWarp(int map, int entry)
     {
@@ -159,6 +165,31 @@ namespace kuon::cheats
         const std::lock_guard lock(g_mutex);
         return g_items;
     }
+
+    namespace
+    {
+        // The rooms' names as the save list shows them, one after the other in the order of the maps (kWarps' order).
+        void readRoomNames(const uint8_t *ram)
+        {
+            std::vector<std::string> names(256);
+            uint32_t at = kRoomNames;
+            for (size_t i = 0; i < kWarpCount; ++i)
+            {
+                if (i && kWarps[i].map == kWarps[i - 1].map)
+                    continue;
+                std::string name = nameOf(ram, at);
+                if (name.empty() || name.size() > 40)
+                    return;
+                while (ram[at] || ram[at + 1])
+                    at += 2;
+                at += 2;
+                while (!name.empty() && name.back() == ' ')
+                    name.pop_back();
+                names[kWarps[i].map] = std::move(name);
+            }
+            g_roomNames = std::move(names);
+        }
+    } // namespace
 
     void apply(uint64_t frame, uint8_t *ram)
     {
@@ -213,6 +244,8 @@ namespace kuon::cheats
         g_gifts.clear();
         if (frame % 30 == 0)
         {
+            if (g_roomNames.empty())
+                readRoomNames(ram);
             g_items.clear();
             for (int group = 1; group < kGroups; ++group)
                 for (int n = 0; n < kNumbers; ++n)

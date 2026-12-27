@@ -12,6 +12,7 @@
 #include "kuon_gs.h"
 #include "kuon_port.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include <exception>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 #ifdef KUON_WITH_WINDOW
 #include "bozo/app/app.h"
@@ -151,6 +153,11 @@ int main(int argc, char **argv)
                         t->waitReason, t->waitObject, t->entry, pc, ra, host.functionAt(pc).c_str());
         }
     };
+    // The console's pictures: the window takes one when the game's frame count reaches a number of its list, so each is
+    // asked for by showing it a number no game reaches.
+    constexpr uint64_t kShots = 1'000'000'000'000ull;
+    std::atomic<uint64_t> shot{0}, shotsTaken{0};
+    uint64_t shots = 0;
     const uint64_t threadsAt = std::getenv("KUON_THREADS_AT") ? std::strtoull(std::getenv("KUON_THREADS_AT"), nullptr, 0) : 0;
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
@@ -187,7 +194,22 @@ int main(int argc, char **argv)
         if (console)
             kuon::console::frame(f, d.runtime().memory.ram(),
                                  {[&](const std::string &path) { host.requestSave(path); },
-                                  [&](const std::string &path) { host.requestLoad(path); }, [&] { host.requestStop(); }});
+                                  [&](const std::string &path) { host.requestLoad(path); }, [&] { host.requestStop(); },
+                                  [&]() -> std::string
+                                  {
+#ifdef KUON_WITH_WINDOW
+                                      if (!window || windowOptions.captureDir.empty())
+                                          return "";
+                                      const uint64_t number = ++shots;
+                                      shot = kShots + number;
+                                      for (int i = 0; i < 2000 && shotsTaken < number; ++i)
+                                          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                      shot = 0;
+                                      return windowOptions.captureDir + "/frame_" + std::to_string(kShots + number) + ".png";
+#else
+                                      return "";
+#endif
+                                  }});
         else if (f % 60 == 0)
         {
             static auto before = std::chrono::steady_clock::now();
@@ -306,7 +328,14 @@ int main(int argc, char **argv)
         bozo::app::Game game;
         game.run = run;
         game.stop = [&] { host.requestStop(); };
-        game.framesEnded = [&] { return host.framesEnded(); };
+        game.memoryCards = options.cardDir; // the Memory cards tab: saves brought in from a PS2 card file, or taken out
+        game.framesEnded = [&] { const uint64_t asked = shot; return asked ? asked : host.framesEnded(); };
+        if (console && windowOptions.hidden)
+        {
+            for (uint64_t i = 1; i <= 20000; ++i)
+                windowOptions.captureFrames.push_back(kShots + i);
+            windowOptions.onCaptured = [&](uint64_t) { ++shotsTaken; };
+        }
         game.saveState = [&](int slot) { host.requestSave(bozo::app::stateSlotPath(slot)); };
         game.loadState = [&](int slot) { host.requestLoad(bozo::app::stateSlotPath(slot)); };
         result = bozo::app::runWindow(windowOptions, game, &devices);
