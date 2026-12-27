@@ -192,6 +192,9 @@ to the inner one, Cross, all to 0. Shrine at 0xa3864c: the disks go in holes 0, 
 **Films** (0x195760). All but the opening are letterboxed (rows 62 to 385 of 448); in a wide picture that part fills it. Subtitles:
 file 0x25803c, lines 0xa5b7d8, time in ms 0xa5b7c0; the callback 0x195710 draws one line a picture.
 
+**The end of a phase.** Room 37: coming in starts the last scene, its script sets 0x257ea8, then the ending's film, the save
+screen and the next phase's opening, up to play. Seen for the three phases (from the phase's start, with *Go to Room*).
+
 **Sound banks** (0x149a80). The last step compares `sceSdVoiceTrans`'s answer with the size rounded up to 64 bytes. An answer
 of the size asked for made the game give a bank up and keep a room's sounds silent.
 
