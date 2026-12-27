@@ -209,10 +209,13 @@ class Explorer:
         which = g.u32(0xa38624)
         self.say('   puzzle', which)
         order = None
-        for _ in range(400):
+        for _ in range(4000):
             state = g.u32(0xa38620)
-            if state in (0, 7) or g.mode == 0:
+            if state in (0, 7):
                 break
+            if state == 4:        # the help's pages
+                g.press('CROSS')
+                continue
             if state != 5:
                 g.run(2)
                 continue

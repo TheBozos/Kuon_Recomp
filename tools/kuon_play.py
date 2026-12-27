@@ -236,8 +236,8 @@ class Game:
     def in_reach(self, a, at, turn):
         """The game's own test (0x14dc10) at the character's place."""
         x, y, z, facing = self.where()
-        dx, dy, dz = at[0] - x, at[1] - y, at[2] - z
-        far = math.sqrt(dx * dx + dy * dy + dz * dz)
+        dx, dz = at[0] - x, at[2] - z
+        far = math.hypot(dx, dz)  # flat: the height does not count (0x13b8e0)
         if far > a['reach']:
             return False
         heading = math.atan2(-dx, -dz)
@@ -261,8 +261,6 @@ class Game:
                 d = a['reach'] * share
                 px, pz = x + math.sin(heading) * d, z + math.cos(heading) * d
                 for py in self.floors(px, pz)[:3]:
-                    if math.dist((px, py, pz), (x, y, z)) > a['reach'] and a['reach'] > 0:
-                        continue
                     self.place(px, py + 0.02, pz, heading)
                     self.run(3)
                     if self.in_reach(a, (x, y, z), turn):
