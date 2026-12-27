@@ -441,7 +441,8 @@ class Game:
         start = self.frame
         quiet = 0
         while self.frame - start < limit:
-            busy = self.mode != 0 or self.u8(0x257f80) or self.u8(0x3a6414) or not self.u8(PLAYER)
+            busy = self.mode != 0 or self.u8(0x257f80) or self.u8(0x3a6414) or not self.u8(PLAYER) \
+                or self.u32(0x257b60) != self.u32(0x257b68)  # files still read in the background: a cutscene about to start
             quiet = 0 if busy else quiet + 1
             if quiet >= 6:
                 return True

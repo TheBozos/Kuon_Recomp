@@ -90,6 +90,16 @@ namespace kuon
             }
         }
 
+        // equip(character, hand, kind, id) (0x152020): a card put in a hand, 0 or 1. A pick-up of the Kuon phase (room 2's
+        // event 64: script command 0x4a with 2, 1, 7) names a hand 2: the card's model would be loaded past the two hands'
+        // buffers, over the table of what is held (0x8fa560) and all that follows. Not equipped; the card is in the bag.
+        void equip(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            if (ctx->r[5].uw[0] > 1u)
+                return returnValue(ctx, 0);
+            func_0x152020(ram, ctx, rt);
+        }
+
         // sceGsPutDrawEnv(env) (0x100cd8): the drawing environment (FRAME, ZBUF, XYOFFSET, SCISSOR, TEST, the clear), a
         // GIF tag and its NLOOP qwords sent through PATH3 (sceGsSwapDBuff, after each frame).
         void gsPutDrawEnv(uint8_t *ram, R5900Context *ctx, Runtime *)
@@ -268,6 +278,7 @@ namespace kuon
         r.registerFunction(0x100cd8, gsPutDrawEnv);   // sceGsPutDrawEnv
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
         r.registerFunction(0x102428, dmaSend);        // sceDmaSend
+        r.registerFunction(0x152020, equip);          // a card in a hand that is not there
         r.registerFunction(0x138110, buildProjection); // the camera's projection (widescreen)
         r.registerFunction(0x135350, isDrawn);         // the camera's hidden scenery (widescreen)
         r.registerFunction(0x137540, drawObject);

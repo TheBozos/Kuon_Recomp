@@ -221,12 +221,20 @@ class Explorer:
 
     # ---- the story
     def settle(self):
+        opened = 0
         for _ in range(40):
             ok = self.g.settle(150)
             if ok:
                 return True
             if self.g.u32(0xa38620) == 5:
                 self.puzzle()
+                opened += 1
+                if opened == 1 and self.g.u32(0xa38624) == 2:  # the shrine wants its three disks and three spikes
+                    for item in (12018, 12019, 12020, 14028, 14028, 14028):
+                        self.g.give(item)
+                if opened >= 3:  # asked to open it again: no
+                    self.g.press('RIGHT')
+                    self.g.press('CROSS')
         if not ok:
             self.say('   stays busy: mode', self.g.mode, 'room', self.g.room, 'frame', self.g.frame)
             self.g.save(self.out / f'busy{self.steps}.state')
