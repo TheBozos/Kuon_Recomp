@@ -47,10 +47,12 @@ class Game:
         while True:
             line = self.p.stdout.readline()
             if not line:
-                raise Ended(f'frame {self.frame}: ' + ' / '.join(self.lines[-12:]))
+                raise Ended(f'frame {self.frame}, code {self.p.wait():#x}: ' + ' / '.join(self.lines[-12:]))
             line = line.rstrip('\n')
             if line.startswith('> '):
                 return line[2:]
+            if not line:
+                continue
             self.lines.append(line)
             del self.lines[:-400]
             if self.log is not subprocess.DEVNULL:
@@ -119,6 +121,10 @@ class Game:
     def save(self, path):
         self.send(f'save {path}')
         self.run(2)
+
+    def load(self, path):
+        self.send(f'load {path}')
+        self.run(3)
 
     def close(self):
         try:
@@ -253,7 +259,9 @@ class Game:
                 heading = turn + math.pi + off
                 d = a['reach'] * share
                 px, pz = x + math.sin(heading) * d, z + math.cos(heading) * d
-                for py in (y, back[1]):
+                for py in self.floors(px, pz)[:3]:
+                    if math.dist((px, py, pz), (x, y, z)) > a['reach'] and a['reach'] > 0:
+                        continue
                     self.place(px, py + 0.02, pz, heading)
                     self.run(3)
                     if self.in_reach(a, (x, y, z), turn):
@@ -268,6 +276,59 @@ class Game:
         self.press('CROSS', hold=3, after=3)
         return True
 
+    def use_item(self, item):
+        """Opens the menu's Item page and uses an item there. The item is first moved to the head of the game's list."""
+        phase = self.phase
+        count = self.u16(0xa2ff30 + phase * 10 + 2 * 3)
+        at = 0xa2ff50 + phase * 0x500 + 3 * 0x100
+        ids = list(struct.unpack(f'<{count}H', self.read(at, 2 * count))) if count else []
+        if item not in ids:
+            return False
+        ids.remove(item)
+        self.write(at, struct.pack(f'<{count}H', item, *ids))
+        for _ in range(6):  # not while she draws or puts away the weapon
+            self.press('SELECT', hold=3, after=60)
+            if self.mode == 2:
+                break
+        else:
+            return False
+        self.press('RIGHT', hold=3, after=30)
+        for _ in range(7):  # the page, its help the first time, the item
+            self.press('CROSS', hold=3, after=40)
+            if self.mode != 2:
+                return True
+        self.leave_menu()
+        return False
+
+    def leave_menu(self):
+        for _ in range(8):
+            if self.mode != 2:
+                break
+            self.press('CIRCLE', hold=3, after=40)
+
+    def fight(self, limit=1500):
+        """Strikes the enemies one after the other (with the one-hit cheat on) until none is left."""
+        start, tries = self.frame, 0
+        while self.frame - start < limit and self.mode == 0 and self.life > 0:
+            foes = [e for e in self.enemies() if e['life'] > 0]
+            if not foes:
+                return True
+            x, y, z = foes[0]['at']
+            turn, = struct.unpack('<f', self.read(foes[0]['address'] + 0x34, 4))  # from behind; a heading points back
+            tries += 1
+            for off in ([0, 1.6, -1.6, 3.1] if tries % 2 else [3.1, 0.8, -0.8, 0]):  # where there is a floor
+                px, pz = x + math.sin(turn + off) * 0.8, z + math.cos(turn + off) * 0.8
+                floor = [h for h in self.floors(px, pz) if abs(h - y) < 1.5]
+                if floor:
+                    self.place(px, min(floor, key=lambda h: abs(h - y)) + 0.02, pz, turn + off)
+                    break
+            self.press('SQUARE', hold=3, after=5)
+            for _ in range(8):
+                if self.mode or self.u32(foes[0]['address'] + 0x120) != foes[0]['life']:
+                    break
+                self.run(5)
+        return False
+
     def object(self, kind, index):
         raw = self.read(KINDS[kind] + index * 0x1c0, 0x40)
         return dict(active=raw[0], hidden=raw[2], at=struct.unpack_from('<3f', raw, 0x20))
@@ -280,6 +341,69 @@ class Game:
                 out.append(dict(i=i, address=a, at=struct.unpack_from('<3f', raw, 0x20), life=struct.unpack_from('<i', raw, 0x120)[0],
                                 model=raw[1]))
         return out
+
+    # ---- the floor
+    def mesh(self):
+        """The room's solid triangles, from the collision trees of its fixed objects (0x15c190, 0x15bf00)."""
+        key = (self.phase, self.room, self.u32(0x322470))
+        if getattr(self, '_mesh', (None,))[0] == key:
+            return self._mesh[1]
+        out = []
+        for i in range(0x30):
+            raw = self.read(KINDS[0] + i * 0x1c0, 0x40)
+            model, = struct.unpack_from('<I', raw, 0xc)
+            mesh = self.u32(model + 0x18) if raw[0] and model else 0
+            if not mesh:
+                continue
+            ox, oy, oz = struct.unpack_from('<3f', raw, 0x20)
+            turn, = struct.unpack_from('<f', raw, 0x34)
+            c, s = math.cos(turn), math.sin(turn)
+            parts, at = self.u32(mesh + 0x10), self.u32(mesh + 0x24)
+            for part in range(min(parts, 200)):
+                head = self.read(at + part * 0x60, 0x60)
+                px, py, pz = struct.unpack_from('<3f', head, 0)
+                stack, faces = [struct.unpack_from('<I', head, 0x44)[0]], []
+                points, = struct.unpack_from('<I', head, 0x4c)
+                kinds, = struct.unpack_from('<I', head, 0x5c)
+                if not (stack[0] and points and kinds):
+                    continue
+                kinds = self.read(kinds, 0x400)
+                while stack:
+                    node = stack.pop()
+                    if not node:
+                        continue
+                    head = self.read(node, 0x10)
+                    count, a, b = struct.unpack_from('<H2xII', head)
+                    stack += [a, b]
+                    data = self.read(node + 0x50, count * 0x14) if count else b''
+                    for k in range(count):
+                        p, q, r = (struct.unpack_from('<h', data, k * 0x14 + o)[0] for o in (0, 4, 8))
+                        if not 0xc8 <= kinds[data[k * 0x14 + 0x12] * 4 + 1] < 0xcc:
+                            faces.append((p, q, r))
+                if not faces:
+                    continue
+                most = max(map(max, faces)) + 1
+                raw = b''.join(self.read(points + o, min(0x8000, most * 16 - o)) for o in range(0, most * 16, 0x8000))
+                v = [struct.unpack_from('<3f', raw, 16 * k) for k in range(most)]
+                v = [((x + px) * c + (z + pz) * s + ox, y + py + oy, (z + pz) * c - (x + px) * s + oz) for x, y, z in v]
+                out += [(v[p], v[q], v[r]) for p, q, r in faces]
+        self._mesh = key, out
+        return out
+
+    def floors(self, x, z):
+        """The heights of the floors at a place, the nearest to the character's own first."""
+        out = set()
+        for a, b, c in self.mesh():
+            d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            size = math.hypot(b[0] - a[0], b[2] - a[2]) + math.hypot(c[0] - a[0], c[2] - a[2])
+            if abs(d) <= 0.0025 * size * size:
+                continue
+            u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+            v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+            if u >= 0 and v >= 0 and u + v <= 1:
+                out.add(round(u * a[1] + v * b[1] + (1 - u - v) * c[1], 2))
+        y = self.where()[1]
+        return sorted(out, key=lambda h: abs(h - y))
 
     # ---- moves
     def place(self, x, y, z, turn=None):
@@ -308,8 +432,13 @@ class Game:
             quiet = 0 if busy else quiet + 1
             if quiet >= 6:
                 return True
+            if self.u32(0xa38620):  # a puzzle is open
+                self.run(5)
+                return False
             if skip and self.mode in (1, 3):
                 self.press('START' if (self.frame // 30) % 2 else 'CROSS', hold=3, after=7)
+            elif skip and self.mode == 2:  # a writing just taken, shown
+                self.press('CIRCLE' if (self.frame // 40) % 2 else 'CROSS', hold=3, after=27)
             else:
                 self.run(5)
         return False

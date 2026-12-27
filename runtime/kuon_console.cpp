@@ -4,12 +4,22 @@
 #include <cstdio>
 #include <iostream>
 #include <sstream>
+#include <string>
 #include <vector>
 
 namespace kuon::console
 {
     namespace
     {
+        /// An answer, on a line of its own and in one piece: other threads write to the same pipe.
+        void answer(const std::string &text)
+        {
+            const std::string line = "\n" + text + "\n";
+            std::fflush(stdout);
+            std::fwrite(line.data(), 1, line.size(), stdout);
+            std::fflush(stdout);
+        }
+
         class Pad final : public bozo::libs::PadInput
         {
         public:
@@ -65,7 +75,7 @@ namespace kuon::console
                     out += digits[b >> 4];
                     out += digits[b & 15];
                 }
-                std::puts(out.c_str());
+                answer(out);
             }
             else if (command == "write")
             {
@@ -101,7 +111,7 @@ namespace kuon::console
                 (command == "save" ? host.save : host.load)(path);
             }
             else if (command == "shot")
-                std::printf("> shot %s\n", host.shot ? host.shot().c_str() : "");
+                answer("> shot " + (host.shot ? host.shot() : std::string()));
             else if (command == "quit")
             {
                 g_ended = true;
@@ -109,7 +119,7 @@ namespace kuon::console
                 return true;
             }
             else if (!command.empty())
-                std::printf("> unknown command %s\n", command.c_str());
+                answer("> unknown command " + command);
             return false;
         }
     } // namespace
@@ -125,7 +135,7 @@ namespace kuon::console
         if (!g_first && !hit && frame < g_until && frame + 1000000u > g_until)
             return;
         g_first = false;
-        std::printf("> frame %llu%s\n", static_cast<unsigned long long>(frame), hit ? " hit" : "");
+        answer("> frame " + std::to_string(frame) + (hit ? " hit" : ""));
         std::fflush(stdout);
         for (std::string line; std::getline(std::cin, line);)
         {
