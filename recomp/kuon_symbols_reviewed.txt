@@ -1,0 +1,9 @@
+# One "name 0xADDR # evidence" line each, read by hand. The map is made with scripts/symbols.sh <reference ELFs>.
+sceSifSetRpcQueue 0x110f60 # called with (queue data, GetThreadId()) in the two server threads 0x148410 and 0x19ead0, just before the registration
+sceSifRegisterRpc 0x110ff8 # called with (server data, service 0x102a / 0x4020, handler, buffer, 0, 0, queue) in the same two threads, before sceSifRpcLoop
+sceSifLoadModule 0x115ab8 # 14 calls, all in 0x13a510, each with an "iop\*.irx;1" path, 0 and an empty argument string: the 14 modules
+sceCdStRead 0x11c008 # prints "sceCdStRead call read size= %d mode= %d"
+sceCdStPause 0x11c190 # prints "sceCdStPause call"
+sceCdStResume 0x11c1e0 # prints "sceCdStResume call"
+sceCdStStat 0x11c238 # prints "sceCdStStat call"
+sceCdStream 0x11c280 # prints "call cdreadstm call"; server 0x80000595 (N-command), function 9: sceCdStream's pair in Steambot's map
