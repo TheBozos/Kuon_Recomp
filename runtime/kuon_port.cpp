@@ -100,6 +100,18 @@ namespace kuon
             func_0x152020(ram, ctx, rt);
         }
 
+        // The sound core's calls (0x147f90): command 0x900 (sceSdVoiceTrans) answers the bytes sent, which the disc's libsd
+        // rounds up to its blocks of 64 and the engine's does not. A bank's loader (0x149a80) compares the answer with the
+        // rounded size: the last block of a sample file never matched, and the bank was given up before it was bound.
+        // Asked in whole blocks, as the hardware sends them, the answer is the same (the call may switch threads, so its
+        // answer is not the override's to change).
+        void soundCall(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            if (ctx->r[6].uw[0] == 0x900u)
+                ctx->r[11].ud[0] = (ctx->r[11].uw[0] + 63u) & ~63u;
+            func_0x147f90(ram, ctx, rt);
+        }
+
         // The cutscenes' afterimage (0x185000), each frame: 0x184cf0 draws the screen small (128 x 112, block 0x2a00), the
         // game reads it back to one of two buffers (0xa16c90, by [0x257fec] in turn), sends the other, the last frame's,
         // to the same block, and 0x184a00 blends it over the screen. The two are images of the renderer's instead.
@@ -304,6 +316,7 @@ namespace kuon
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
         r.registerFunction(0x102428, dmaSend);        // sceDmaSend
         r.registerFunction(0x152020, equip);          // a card in a hand that is not there
+        r.registerFunction(0x147f90, soundCall);      // sceSdVoiceTrans in whole blocks
         r.registerFunction(0x185000, afterimage);      // the cutscenes' afterimage
         r.registerFunction(0x138110, buildProjection); // the camera's projection (widescreen)
         r.registerFunction(0x135350, isDrawn);         // the camera's hidden scenery (widescreen)
