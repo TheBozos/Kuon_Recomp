@@ -21,11 +21,13 @@
 #include "bozo/render/texture.h"
 #include "bozo/render/texture_dump.h"
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <tuple>
@@ -352,6 +354,7 @@ namespace kuon::gs
             int fixAlpha = -1;
             float clip[4] = {0, 0, 0, 0}; // SCISSOR, in the screen's pixels
             float scaleX = 1.0f, scaleY = 1.0f; // a target's pixels over the screen (the renderer maps it onto its image)
+            Path path = Path::Direct; // whose packets drew it
             float uvWidth = 0.0f, uvHeight = 0.0f; // a sampled image's size in texels (0: the screen's)
             std::vector<Vertex> vertices;
         } g_batch;
@@ -363,19 +366,221 @@ namespace kuon::gs
         // The Z buffer's range from ZBUF's PSM (Z32, Z24, Z16 / Z16S): the game's is Z32 (its 3D's Z run to 2^32).
         float g_depthMax = 4294967295.0f;
 
+        // The frame's draws, kept until its end: a widescreen frame's 2D is put in its place once all of it is known
+        // (adaptHud), then they go to the renderer in their order (submit).
+        struct PendingDraw
+        {
+            Material material;
+            std::shared_ptr<const Texture> texture;
+            float clip[4] = {0, 0, 0, 0};
+            bool clipped = false;
+            Path path = Path::Direct;
+            std::vector<Vertex> vertices;
+        };
+        std::vector<PendingDraw> g_pending;
+        Path g_path = Path::Direct; // the packets being read (packets)
+
         void flush()
         {
             if (!g_batch.vertices.empty() && g_inFrame)
             {
-                auto &r = bozo::render::Renderer::instance();
-                r.setClip(g_batch.clip[0], g_batch.clip[1], g_batch.clip[2], g_batch.clip[3]);
-                if (g_batch.texture)
-                    r.draw(g_batch.material, kIdentity, g_batch.vertices.data(), static_cast<uint32_t>(g_batch.vertices.size()), g_batch.texture);
-                else
-                    r.draw(g_batch.material, kIdentity, g_batch.vertices.data(), static_cast<uint32_t>(g_batch.vertices.size()));
+                PendingDraw d;
+                d.material = g_batch.material;
+                d.texture = g_batch.texture;
+                std::copy(std::begin(g_batch.clip), std::end(g_batch.clip), std::begin(d.clip));
+                d.clipped = true;
+                d.path = g_batch.path;
+                d.vertices = std::move(g_batch.vertices);
+                g_pending.push_back(std::move(d));
                 ++g_counts.batches;
             }
             g_batch.vertices.clear();
+        }
+
+        void submit()
+        {
+            auto &r = bozo::render::Renderer::instance();
+            for (const PendingDraw &d : g_pending)
+            {
+                if (d.clipped)
+                    r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
+                else
+                    r.clearClip();
+                if (d.texture)
+                    r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
+                else
+                    r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()));
+            }
+            g_pending.clear();
+        }
+
+        std::atomic<float> g_view{0.0f}; // the shape the camera's view was last widened to (the game thread's, noteView)
+        std::atomic<View> g_viewKind{View::Room};
+        float g_shown = 0.0f;            // the last frame's shape, told to the window
+
+        bool hudCentred()
+        {
+            static const bool forced = [] { const char *e = std::getenv("KUON_WIDESCREEN_HUD"); return e && std::strcmp(e, "16:9") == 0; }();
+            return forced || (widescreenHudCentred && widescreenHudCentred());
+        }
+
+        // A wide frame's 2D: what the GS paths other than VU1's drew, not reading a frame. It is put in place picture by
+        // picture (a sprite, or the two triangles of a strip's quad: the game batches many in a draw), each one keeping its
+        // 4:3 shape, narrowed by (4/3) / aspect; what lies over the whole width (a clear, a fade, the cutscenes' bars, a
+        // backdrop, a border made of tiles) is stretched with the picture.
+        // Pictures that belong together move together: the tiles of one image, the letters of a line.
+        // - Over the game's 3D (scene) the pieces are what touches (a panel and its text), narrowed about the edge they are
+        //   near: left of the middle a piece keeps its distance from the left edge, right of it from the right one, in the
+        //   middle it stays there. With hudCentred the edges are those of a 16:9 area in the middle.
+        // - A menu or a title spreads over the whole width: each piece about its own place, a line of text about the side
+        //   it is aligned on, so that columns and lists stay straight.
+        // KUON_HUD_TRACE=1: the pieces of each frame.
+        void adaptHud(std::vector<PendingDraw> &draws, bool scene, float aspect)
+        {
+            const float w = g_screenWidth, narrow = (4.0f / 3.0f) / aspect;
+            const float inset = hudCentred() && aspect > 16.0f / 9.0f ? w * 0.5f * (1.0f - (16.0f / 9.0f) / aspect) : 0.0f;
+            static const bool traced = std::getenv("KUON_HUD_TRACE") != nullptr;
+            struct Quad { size_t draw, first, count; float x0, y0, x1, y1; bool glyph; };
+            std::vector<Quad> quads;
+            for (size_t i = 0; i < draws.size(); ++i)
+            {
+                const PendingDraw &d = draws[i];
+                const Material &m = d.material;
+                if (d.path == Path::Vu1 || d.vertices.empty() || m.fromFrame || m.target || m.source || m.sampleTarget)
+                    continue;
+                if (scene && m.depthTest) // (the CPU's sprites in the world: the spirits' lights, smoke; the HUD tests no depth)
+                    continue;
+                const size_t step = d.vertices.size() % 6 == 0 ? 6 : d.vertices.size();
+                // The font is a T4HH texture (the letters in the alpha byte of the first screen).
+                const bool font = m.textured && ((m.tex0 >> 20) & 0x3F) == 0x2c;
+                for (size_t k = 0; k < d.vertices.size(); k += step)
+                {
+                    Quad q{i, k, step, 1e9f, 1e9f, -1e9f, -1e9f, false};
+                    for (size_t j = k; j < k + step; ++j)
+                    {
+                        const Vertex &v = d.vertices[j];
+                        q.x0 = std::min(q.x0, v.x), q.x1 = std::max(q.x1, v.x), q.y0 = std::min(q.y0, v.y), q.y1 = std::max(q.y1, v.y);
+                    }
+                    if (q.x0 <= 1.0f && q.x1 >= w - 1.0f)
+                        continue;
+                    q.glyph = font || (m.textured && q.x1 - q.x0 <= 34.0f && q.y1 - q.y0 <= 34.0f); // (the buttons' icons in a line)
+                    quads.push_back(q);
+                }
+            }
+            if (quads.empty())
+                return;
+            std::vector<size_t> parent(quads.size()), order(quads.size());
+            for (size_t i = 0; i < parent.size(); ++i)
+                parent[i] = order[i] = i;
+            const auto find = [&](size_t i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
+            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return quads[a].x0 < quads[b].x0; });
+            constexpr float kGap = 12.0f; // (a word space)
+            const auto near = [](float a, float b) { return std::fabs(a - b) <= 1.0f; };
+            for (size_t oi = 0; oi < order.size(); ++oi)
+                for (size_t oj = oi + 1; oj < order.size() && quads[order[oj]].x0 <= quads[order[oi]].x1 + kGap; ++oj)
+                {
+                    const Quad &a = quads[order[oi]], &b = quads[order[oj]];
+                    const float overlap = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
+                    const bool line = a.glyph && b.glyph && overlap >= 0.5f * std::min(a.y1 - a.y0, b.y1 - b.y0);
+                    const bool tiles = a.draw == b.draw && !a.glyph && !b.glyph &&
+                                       ((std::fabs(a.y0 - b.y0) <= 2.0f && std::fabs(a.y1 - b.y1) <= 2.0f) || // (a row: the words of a label)
+                                        ((near(a.y1, b.y0) || near(b.y1, a.y0)) &&
+                                         std::min(a.x1, b.x1) - std::max(a.x0, b.x0) >= 0.6f * std::min(a.x1 - a.x0, b.x1 - b.x0)));
+                    const bool touch = scene && overlap >= -4.0f && b.x0 <= a.x1 + (a.glyph && b.glyph ? kGap : 0.0f);
+                    if (line || tiles || touch)
+                        parent[find(order[oj])] = find(order[oi]);
+                }
+            struct Piece { float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; bool text = true; };
+            std::vector<Piece> pieces(quads.size());
+            for (size_t i = 0; i < quads.size(); ++i)
+            {
+                Piece &p = pieces[find(i)];
+                p.x0 = std::min(p.x0, quads[i].x0), p.x1 = std::max(p.x1, quads[i].x1);
+                p.y0 = std::min(p.y0, quads[i].y0), p.y1 = std::max(p.y1, quads[i].y1);
+                p.text = p.text && quads[i].glyph;
+            }
+            // Where a piece is narrowed about (anchor) and where that point goes (to); a NaN anchor: stretched.
+            std::vector<std::pair<float, float>> places(quads.size());
+            std::vector<bool> stretched(quads.size());
+            for (size_t i = 0; i < quads.size(); ++i)
+            {
+                if (find(i) != i)
+                    continue;
+                const Piece &p = pieces[i];
+                const float centre = (p.x0 + p.x1) * 0.5f, at = centre / w;
+                float anchor = centre, to = centre;
+                if (p.x1 - p.x0 >= 0.95f * w && !p.text)
+                    anchor = std::numeric_limits<float>::quiet_NaN();
+                else if (scene)
+                {
+                    anchor = at < 0.4f ? 0.0f : at > 0.6f ? w : w * 0.5f;
+                    to = at < 0.4f ? inset : at > 0.6f ? w - inset : anchor;
+                }
+                else if (p.text)
+                {
+                    int left = 0, right = 0, middle = std::fabs(centre - w * 0.5f) <= 3.0f ? 1 : 0;
+                    for (size_t j = 0; j < quads.size(); ++j)
+                        if (j != i && find(j) == j && pieces[j].text &&
+                            (pieces[j].y0 > p.y1 - 6.0f || pieces[j].y1 < p.y0 + 6.0f)) // (another line, not its shadow)
+                        {
+                            left += std::fabs(pieces[j].x0 - p.x0) <= 2.0f;
+                            right += std::fabs(pieces[j].x1 - p.x1) <= 2.0f;
+                            middle += std::fabs((pieces[j].x0 + pieces[j].x1) * 0.5f - centre) <= 5.0f;
+                        }
+                    if (left > middle && left >= right)
+                        anchor = p.x0;
+                    else if (right > middle)
+                        anchor = p.x1;
+                    else if (!middle)
+                        anchor = at < 0.35f ? p.x0 : at > 0.65f ? p.x1 : centre;
+                    to = anchor;
+                }
+                places[i] = {anchor, to};
+                stretched[i] = std::isnan(anchor);
+                if (traced)
+                    std::printf("[kuon:hud] frame %llu piece %zu (%.0f..%.0f, %.0f..%.0f) %s about %.0f to %.0f\n", static_cast<unsigned long long>(g_frame),
+                                i, p.x0, p.x1, p.y0, p.y1, p.text ? "text" : "picture", anchor, to);
+            }
+            // In a menu, what lies on a panel moves with it: the smallest larger piece its middle is in. (A line of text only
+            // with a panel of several lines, not with the glow behind a chosen line of a list.)
+            std::vector<size_t> on(quads.size());
+            for (size_t i = 0; i < quads.size(); ++i)
+            {
+                on[i] = i;
+                if (find(i) != i || scene || stretched[i])
+                    continue;
+                const Piece &p = pieces[i];
+                const float cx = (p.x0 + p.x1) * 0.5f, cy = (p.y0 + p.y1) * 0.5f, area = (p.x1 - p.x0) * (p.y1 - p.y0);
+                float best = 1e18f;
+                for (size_t j = 0; j < quads.size(); ++j)
+                {
+                    const Piece &o = pieces[j];
+                    const float larger = (o.x1 - o.x0) * (o.y1 - o.y0);
+                    if (j == i || find(j) != j || stretched[j] || o.text || larger <= area * 1.05f || larger >= best ||
+                        o.x1 - o.x0 > 0.6f * w || (p.text && (o.y1 - o.y0 < 3.0f * (p.y1 - p.y0) || p.x0 < o.x0 || p.x1 > o.x1 || p.y0 < o.y0 || p.y1 > o.y1)) ||
+                        cx < o.x0 || cx > o.x1 || cy < o.y0 || cy > o.y1)
+                        continue;
+                    best = larger;
+                    on[i] = j;
+                }
+            }
+            for (size_t i = 0; i < quads.size(); ++i)
+            {
+                size_t piece = find(i);
+                while (on[piece] != piece) // (always to a larger one)
+                    piece = on[piece];
+                const auto [anchor, to] = places[piece];
+                if (std::isnan(anchor))
+                    continue;
+                PendingDraw &d = draws[quads[i].draw];
+                for (size_t k = quads[i].first; k < quads[i].first + quads[i].count; ++k)
+                    d.vertices[k].x = to + (d.vertices[k].x - anchor) * narrow;
+                if (scene && i == find(i)) // (a draw's clip narrower than the screen follows its piece)
+                {
+                    d.clip[0] = d.clip[0] <= 0.0f ? 0.0f : to + (d.clip[0] - anchor) * narrow;
+                    d.clip[2] = d.clip[2] >= w ? w : to + (d.clip[2] - anchor) * narrow;
+                }
+            }
         }
 
         // Draws that reach each pixel at most once: TEST.DATE passing where alpha bit 7 is clear, FBA setting it as they
@@ -423,8 +628,11 @@ namespace kuon::gs
                 q[i].fog = 1.0f;
                 q[i].q = 1.0f;
             }
-            bozo::render::Renderer::instance().clearClip(); // (the run's own draws were clipped)
-            bozo::render::Renderer::instance().draw(m, kIdentity, q, 6);
+            PendingDraw d; // (not clipped: the run's own draws were)
+            d.material = m;
+            d.path = Path::Vu1;
+            d.vertices.assign(q, q + 6);
+            g_pending.push_back(std::move(d));
             ++g_counts.batches;
         }
 
@@ -787,7 +995,7 @@ namespace kuon::gs
                                  (c.tex1 * 3) ^ (uint64_t(type == 1 || type == 2) << 63) ^ (tex ? tex->version << 40 : 0) ^
                                  (uint64_t(previousFrame) << 62) ^ (uint64_t(currentFrame) << 60) ^ ((c.frame >> 32) * 0x9E3779B97F4A7C15ull) ^
                                  (c.scissor * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(toImage) << 56) ^ (uint64_t(fromImage) << 52) ^
-                                 (uint64_t(fbp) << 20) ^ (uint64_t(ownFrame) << 61);
+                                 (uint64_t(fbp) << 20) ^ (uint64_t(ownFrame) << 61) ^ (uint64_t(g_path) << 48);
             if (key != g_batch.key || tex != g_batch.texture)
             {
                 flush();
@@ -857,6 +1065,7 @@ namespace kuon::gs
                     g_batch.uvHeight = float(sampledH);
                 }
                 g_batch.fixAlpha = g_fixAlpha;
+                g_batch.path = g_path;
                 // SCISSOR (X0, X1, Y0, Y1, 11 bits each): the screen's pixels the draw may touch (the bike select's
                 // 3D, its depth reset and backdrop included, stays inside its Display panel).
                 g_batch.clip[0] = float(c.scissor & 0x7FF);
@@ -1363,6 +1572,39 @@ namespace kuon::gs
         }
     } // namespace
 
+    float (*widescreenWanted)() = nullptr;
+    bool (*widescreenHudCentred)() = nullptr;
+    void (*widescreenShown)(float) = nullptr;
+
+    float widescreenAspect()
+    {
+        // KUON_WIDESCREEN: 1 (16:9) or a shape, W:H (21:9, 43:18).
+        static const float forced = []
+        {
+            const char *e = std::getenv("KUON_WIDESCREEN");
+            float w = 0.0f, h = 0.0f;
+            if (e && std::sscanf(e, "%f:%f", &w, &h) == 2 && h > 0.0f && w / h > 4.0f / 3.0f)
+                return w / h;
+            return e && std::strcmp(e, "1") == 0 ? 16.0f / 9.0f : 0.0f;
+        }();
+        return forced > 0.0f ? forced : widescreenWanted ? widescreenWanted() : 0.0f;
+    }
+
+    void noteView(float aspect, View view)
+    {
+        g_view.store(aspect, std::memory_order_relaxed);
+        g_viewKind.store(view, std::memory_order_relaxed);
+    }
+
+    void shown(float aspect)
+    {
+        if (aspect == g_shown)
+            return;
+        if (widescreenShown)
+            widescreenShown(aspect);
+        g_shown = aspect;
+    }
+
     void beginFrame()
     {
         auto &r = bozo::render::Renderer::instance();
@@ -1380,10 +1622,12 @@ namespace kuon::gs
         g_batch.key = ~0ull;
         g_batch.texture.reset();
         g_batch.vertices.clear();
+        g_pending.clear();
     }
 
-    void packets(const uint8_t *data, size_t size)
+    void packets(const uint8_t *data, size_t size, Path path)
     {
+        g_path = path;
         if (!g_inFrame)
             beginFrame();
         const size_t n = size / 16;
@@ -1499,6 +1743,43 @@ namespace kuon::gs
             std::printf("[kuon:screen] frame %llu: SCISSOR_1 %llx (%u,%u)-(%.0f,%.0f)%s%c", static_cast<unsigned long long>(g_frame),
                         static_cast<unsigned long long>(sc), x0, y0, double(w), double(h), whole ? ": the screen's size" : "", 10);
         lastScissor = sc;
+        // Its shape: with 3D its view's, else the option's; the 2D of a wider picture put in its place.
+        {
+            const View view = g_viewKind.load(std::memory_order_relaxed);
+            const bool scene = view == View::Room &&
+                               std::any_of(g_pending.begin(), g_pending.end(), [](const PendingDraw &d) { return d.path == Path::Vu1; });
+            const float aspect = scene ? g_view.load(std::memory_order_relaxed) : widescreenAspect();
+            if (aspect > 0.0f && view == View::Figures) // the cloth: the 3D as high as the screen
+                for (PendingDraw &d : g_pending)
+                    if (d.path == Path::Vu1)
+                    {
+                        float y0 = 1e9f, y1 = -1e9f;
+                        for (const Vertex &v : d.vertices)
+                            y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
+                        if (y0 <= 8.0f && y1 >= g_screenHeight - 8.0f)
+                            for (Vertex &v : d.vertices)
+                                v.x = g_screenWidth * 0.5f + (v.x - g_screenWidth * 0.5f) * aspect / (4.0f / 3.0f);
+                    }
+            if (aspect > 0.0f)
+                adaptHud(g_pending, scene, aspect);
+            shown(aspect);
+        }
+        // KUON_DRAW_AT=<frame>: that frame's draws (path, extent, material) on stdout.
+        static const long long drawAt = [] { const char *e = std::getenv("KUON_DRAW_AT"); return e ? std::atoll(e) : -1LL; }();
+        if (static_cast<long long>(g_frame) == drawAt)
+            for (const PendingDraw &d : g_pending)
+            {
+                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                for (const Vertex &v : d.vertices)
+                    x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
+                const Material &m = d.material;
+                std::printf("[kuon:draw] %s %s (%.1f,%.1f)-(%.1f,%.1f) %zu vertices z %.0f ztest %d rgba %08x tex0 %llx %ux%u from %d/%d target %d clip %.0f,%.0f-%.0f,%.0f\n",
+                            d.path == Path::Vu1 ? "vu1" : "gif", m.textured ? "textured" : "flat", x0, y0, x1, y1, d.vertices.size(),
+                            double(d.vertices[0].z), m.depthTest ? 1 : 0, d.vertices[0].rgba, static_cast<unsigned long long>(m.tex0),
+                            d.texture ? d.texture->width : 0u, d.texture ? d.texture->height : 0u, m.fromFrame, m.source, m.target,
+                            d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
+            }
+        submit();
         if (whole)
             g_screenWidth = w, g_screenHeight = h;
         const uint32_t psmz = (g_s.ctx[0].zbuf >> 24) & 0xF;

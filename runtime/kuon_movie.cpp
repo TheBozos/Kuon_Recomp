@@ -62,6 +62,7 @@ namespace kuon
             screen.originY = 0;
             screen.width = 640;
             screen.height = 448;
+            gs::shown(0.0f); // (movies are 4:3)
             renderer.beginFrame(screen);
             if (picture)
                 renderer.setBackdrop(picture, screen, 0, 0, 640, 448);

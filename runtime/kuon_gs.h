@@ -8,12 +8,27 @@ namespace bozo::state { class Archive; }
 
 namespace kuon::gs
 {
+    // Whose packets they are, for a widescreen frame: VU1's (the 3D, already widened) or the game's own.
+    enum class Path : uint8_t { Direct, Vu1 };
     // A frame's drawing: begin, the packets in the order the GS takes them, end (publishes the frame).
     void beginFrame();
     // GIF packets (PATH3: the GIF channel's chain; PATH2: VIF1's DIRECT payloads): tags and their data.
-    void packets(const uint8_t *data, size_t bytes);
+    void packets(const uint8_t *data, size_t bytes, Path path = Path::Direct);
     // Whether a movie played when the packets that follow were sent (its pictures are not the game's textures).
     void setMovie(bool playing);
+
+    // Widescreen (the Video tab's, or KUON_WIDESCREEN=1 for 16:9, =21:9 or any W:H): the camera's projection widened
+    // (kuon_port.cpp) to the picture's shape, and a frame shown in that shape with the 2D narrowed back to its own.
+    // A shape is width / height; 0 is the game's 4:3.
+    extern float (*widescreenWanted)();           // the player's setting (set by the window build)
+    extern bool (*widescreenHudCentred)();        // the HUD within a 16:9 area in the middle of a wider picture
+    extern void (*widescreenShown)(float aspect); // a frame's shape to the window (set by the window build)
+    float widescreenAspect();
+    // The camera's view was built this wide, for: the game's rooms; a menu whose 3D is a backdrop (cloths; not widened, so
+    // stretched with the picture); a menu with figures before a cloth (widened for them, the cloth spread over the width).
+    enum class View : uint8_t { Room, Menu, Figures };
+    void noteView(float aspect, View view);
+    void shown(float aspect);    // the picture about to be presented has this shape (a movie: 0)
     void endFrame();
     // The frame drawn so far published and the next begun (the game's field wait); packets begin a frame if none is.
     void nextFrame();

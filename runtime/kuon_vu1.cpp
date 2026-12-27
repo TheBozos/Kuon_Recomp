@@ -120,7 +120,7 @@ namespace kuon::vu1
                 if ((tag[0] >> 15) & 1) // EOP
                     break;
             }
-            kuon::gs::packets(packet.data(), packet.size());
+            kuon::gs::packets(packet.data(), packet.size(), kuon::gs::Path::Vu1);
         }
 
         // MSCAL / MSCALF (start at imm), MSCNT (go on): TOP and ITOP latched, the double buffer flipped, the program run.

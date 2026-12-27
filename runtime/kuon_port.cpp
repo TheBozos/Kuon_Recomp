@@ -8,6 +8,8 @@
 #include "kuon_vu1.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace kuon
@@ -84,6 +86,52 @@ namespace kuon
                 sendVif1(ctx->r[5].uw[0]);
             bozo::port::callLibrary(rt, ctx, 0x102428);
         }
+
+        // The camera (0x325640, [0x257b00]): +0x270 the projection to the GS's pixels, +0x330 the one to the clip space
+        // (its x and y have one limit: equal in the game's own), +0x3b0 from there to the pixels. 0x138110 builds them,
+        // 0x137a60 multiplies them by the view each frame.
+        constexpr uint32_t kCamera = 0x325640u;
+
+        // The menus' 3D (0x1d42f0, the title's and the Select menu's) is their backdrop, cloths hung across the 4:3 screen:
+        // its view is left as it is, and stretched over the whole picture with the borders. The phase and difficulty screens
+        // (0x187720) show the characters before a cloth.
+        gs::View g_view = gs::View::Room;
+
+        // Widescreen: the two projections' x narrowed to the picture's shape, whatever they were at. Untouched in 4:3.
+        void widenCamera(uint8_t *ram)
+        {
+            const float aspect = gs::widescreenAspect();
+            const float want = aspect > 0.0f && g_view != gs::View::Menu ? (4.0f / 3.0f) / aspect : 1.0f;
+            gs::noteView(aspect, g_view);
+            const auto at = [&](uint32_t offset) { return reinterpret_cast<float *>(ram + kCamera + offset); };
+            float *const pixels = at(0x270), *const clip = at(0x330), *const toPixels = at(0x3b0);
+            if (clip[5] == 0.0f || clip[0] == clip[5] * want)
+                return;
+            clip[0] = clip[5] * want;
+            pixels[0] = clip[0] * toPixels[0];
+        }
+
+        void buildProjection(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const bool camera = (ctx->r[4].uw[0] & 0x1fffffffu) == kCamera + 0x270u;
+            func_0x138110(ram, ctx, rt);
+            if (camera)
+                widenCamera(ram);
+        }
+
+        void buildView(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t caller = ctx->r[31].uw[0];
+            static const bool trace = std::getenv("KUON_TRACE_VIEW") != nullptr; // the kinds of view built, as they change
+            static uint32_t last = 0;
+            if (trace && caller != last)
+                std::printf("[kuon:view] frame %llu: from %x\n", static_cast<unsigned long long>(gs::frame()), last = caller);
+            g_view = caller >= 0x1d42f0u && caller < 0x1d4e60u   ? gs::View::Menu
+                     : caller >= 0x187720u && caller < 0x187a00u ? gs::View::Figures
+                                                                 : gs::View::Room;
+            widenCamera(ram); // (the option or the kind of view changed since the projection was built)
+            func_0x137a60(ram, ctx, rt);
+        }
     } // namespace
 
     void install(Runtime &, bozo::port::Registry &r, bozo::libs::Libraries &libraries)
@@ -106,6 +154,8 @@ namespace kuon
         r.registerFunction(0x100cd8, gsPutDrawEnv);   // sceGsPutDrawEnv
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
         r.registerFunction(0x102428, dmaSend);        // sceDmaSend
+        r.registerFunction(0x138110, buildProjection); // the camera's projection (widescreen)
+        r.registerFunction(0x137a60, buildView);       // the camera's matrices, each frame (widescreen)
         r.registerFunction(0x1010b8, gsSyncV);        // sceGsSyncV: the frame's end
     }
 } // namespace kuon
