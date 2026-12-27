@@ -195,6 +195,11 @@ file 0x25803c, lines 0xa5b7d8, time in ms 0xa5b7c0; the callback 0x195710 draws 
 **Sound banks** (0x149a80). The last step compares `sceSdVoiceTrans`'s answer with the size rounded up to 64 bytes. An answer
 of the size asked for made the game give a bank up and keep a room's sounds silent.
 
+**Loading.** Files are read at once (0x138b80, a jump to 0x181d80) or by a queue of 0x14c-byte entries at 0xa01800 stepped each
+frame (0x1818e0; read at [0x257b68], filled at [0x257b60], step at +0x124). Both use stream 0. A room's sound bank is queued as
+one comes in; a door used while it was read made the direct load pause the stream and try to open it for ever ("in use").
+The port lets the queue's read finish first (`loadNow`). Seen in the Yang Phase, room 52 to 51.
+
 **The port's pages** (`runtime/kuon_menu.cpp`). They write GIF packets that `gs::setPanel` draws over the finished frame. While
 one is open the game's pad is idle; a button held when it closes is not seen by the game until it is let go.
 

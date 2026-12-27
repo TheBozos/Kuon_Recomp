@@ -114,6 +114,52 @@ namespace kuon
             func_0x147f90(ram, ctx, rt);
         }
 
+        // load(...) (0x138b80, which jumps to 0x181d80): a file read at once. It uses stream 0, as the queue of files read
+        // during play does (0x1818e0; the one being read is [0x257b68], step 5 at +0x124). A door used while the room's sound
+        // bank is still being read, in its first quarter of a second, pauses that stream, finds it in use and tries again
+        // for ever. The queue's read is let finish first, with the game's own step. That step may switch threads, so its
+        // return address is a function of its own (kLoadGoesOn: an sprintf of the C library nothing calls), and what the
+        // load was asked is kept on the game's stack.
+        constexpr uint32_t kLoadGoesOn = 0x1296e8u, kLoadKept = 0x90u;
+        constexpr int kLoadRegisters[] = {4, 5, 6, 7, 8, 9, 10, 31};
+
+        bool queueReads(const uint8_t *ram)
+        {
+            uint32_t entry, step;
+            std::memcpy(&entry, ram + 0x257b68, 4);
+            if (!entry)
+                return false;
+            std::memcpy(&step, ram + ((entry + 0x124u) & 0x1ffffffu), 4);
+            return step == 5u;
+        }
+
+        void loadGoesOn(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            while (queueReads(ram))
+            {
+                ctx->r[31].ud[0] = kLoadGoesOn;
+                func_0x1818e0(ram, ctx, rt);
+                if (!finished(ctx, kLoadGoesOn))
+                    return;
+            }
+            uint32_t at = ctx->r[29].uw[0] & 0x1ffffffu;
+            for (const int r : kLoadRegisters)
+                std::memcpy(&ctx->r[r], ram + at, 16), at += 16;
+            ctx->r[29].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(ctx->r[29].uw[0] + kLoadKept)));
+            func_0x181d80(ram, ctx, rt);
+        }
+
+        void loadNow(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            if (!queueReads(ram))
+                return func_0x181d80(ram, ctx, rt);
+            ctx->r[29].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(ctx->r[29].uw[0] - kLoadKept)));
+            uint32_t at = ctx->r[29].uw[0] & 0x1ffffffu;
+            for (const int r : kLoadRegisters)
+                std::memcpy(ram + at, &ctx->r[r], 16), at += 16;
+            loadGoesOn(ram, ctx, rt);
+        }
+
         // The cutscenes' afterimage (0x185000), each frame: 0x184cf0 draws the screen small (128 x 112, block 0x2a00), the
         // game reads it back to one of two buffers (0xa16c90, by [0x257fec] in turn), sends the other, the last frame's,
         // to the same block, and 0x184a00 blends it over the screen. The two are images of the renderer's instead.
@@ -318,6 +364,8 @@ namespace kuon
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
         r.registerFunction(0x102428, dmaSend);        // sceDmaSend
         r.registerFunction(0x152020, equip);          // a card in a hand that is not there
+        r.registerFunction(0x138b80, loadNow);        // a file read at once, after the one being read
+        r.registerFunction(0x1296e8, loadGoesOn);     // (its place to go on from)
         r.registerFunction(0x147f90, soundCall);      // sceSdVoiceTrans in whole blocks
         r.registerFunction(0x185000, afterimage);      // the cutscenes' afterimage
         r.registerFunction(0x138110, buildProjection); // the camera's projection (widescreen)
