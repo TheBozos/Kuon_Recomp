@@ -74,6 +74,16 @@ namespace kuon
             sendGif(pixels, tag & 0x7fffu);
             returnValue(ctx, 0);
         }
+
+        // sceDmaSend(channel, tag) (0x102428). The frame's lists start their channel's registers and reach the drawing
+        // that way; 0x141d20 sends VU1's eight resident programs with this call (at the boot and after each movie), which
+        // the engine's own answers without drawing. The movie player's go to the GIF: its picture, shown by kuon_movie.cpp.
+        void dmaSend(uint8_t *, R5900Context *ctx, Runtime *rt)
+        {
+            if ((ctx->r[4].uw[0] & 0x1fffffffu) == 0x10009000u)
+                sendVif1(ctx->r[5].uw[0]);
+            bozo::port::callLibrary(rt, ctx, 0x102428);
+        }
     } // namespace
 
     void install(Runtime &, bozo::port::Registry &r, bozo::libs::Libraries &libraries)
@@ -95,6 +105,7 @@ namespace kuon
         r.registerFunction(0x104e20, nothingToReset); // sceVpu0Reset (VIF0 and VU0 reset, two qwords to VIF0's FIFO)
         r.registerFunction(0x100cd8, gsPutDrawEnv);   // sceGsPutDrawEnv
         r.registerFunction(0x101790, gsExecLoadImage); // sceGsExecLoadImage
+        r.registerFunction(0x102428, dmaSend);        // sceDmaSend
         r.registerFunction(0x1010b8, gsSyncV);        // sceGsSyncV: the frame's end
     }
 } // namespace kuon

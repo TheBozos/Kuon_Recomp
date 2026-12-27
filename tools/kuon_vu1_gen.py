@@ -265,6 +265,136 @@ def translate(mem, entries):
     return pairs
 
 
+FIELDS = {8: 0, 4: 1, 2: 2, 1: 3}  # a dest bit -> the field (x y z w)
+
+
+def fields(dest):
+    return [f for bit, f in FIELDS.items() if dest & bit]
+
+
+def hazards(p):
+    """(what the pair reads, what it writes) that the pipeline waits for: (VF register, field) pairs, ("vi", n) for the
+    integer registers ILW loads."""
+    reads, writes = set(), set()
+    w = p.up
+    op, dest = w & 0x3F, vu0.dest_of(w)
+    ft, fs, fd, bc = (w >> 16) & 31, (w >> 11) & 31, (w >> 6) & 31, w & 3
+    xyz = [0, 1, 2]
+    read = lambda reg, fl: reads.update((reg, f) for f in fl if reg)
+    write = lambda reg, fl: writes.update((reg, f) for f in fl if reg)
+    if op < 0x3C:
+        if op == 0x2E:  # OPMSUB
+            read(fs, xyz), read(ft, xyz), write(fd, xyz)
+        else:
+            read(fs, fields(dest)), write(fd, fields(dest))
+            if op <= 0x1B:
+                read(ft, [bc])
+            elif op in (0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2F):
+                read(ft, fields(dest))
+    else:
+        sp = ((w >> 4) & 0x7C) | (w & 3)
+        if sp in range(0x00, 0x10) or sp in (0x18, 0x19, 0x1A, 0x1B):
+            read(fs, fields(dest)), read(ft, [sp & 3])
+        elif sp in range(0x10, 0x18) or sp == 0x1D:  # ITOF, FTOI, ABS
+            read(fs, fields(dest)), write(ft, fields(dest))
+        elif sp == 0x1F:  # CLIP
+            read(fs, xyz), read(ft, [3])
+        elif sp == 0x2E:  # OPMULA
+            read(fs, xyz), read(ft, xyz)
+        elif sp != 0x2F:
+            read(fs, fields(dest))
+            if sp in (0x28, 0x29, 0x2A, 0x2C, 0x2D):
+                read(ft, fields(dest))
+    if w >> 31 & 1:
+        return reads, writes  # (LOI: the lower word is a number)
+    w = p.lo
+    op, dest = (w >> 25) & 0x7F, vu0.dest_of(w)
+    it, is_, fsf, ftf = (w >> 16) & 31, (w >> 11) & 31, (w >> 21) & 3, (w >> 23) & 3
+    vi = lambda *n: reads.update(("vi", k & 15) for k in n if k & 15)
+    if op == 0x00:
+        write(it, fields(dest)), vi(is_)
+    elif op == 0x01:
+        read(is_, fields(dest)), vi(it)
+    elif op == 0x04:
+        vi(is_)
+        writes.add(("vi", it & 15))
+    elif op in (0x05, 0x28, 0x29):
+        vi(it, is_)
+    elif op in (0x08, 0x09, 0x18, 0x1A, 0x24, 0x25, 0x2C, 0x2D, 0x2E, 0x2F):
+        vi(is_)
+    elif op == 0x40:
+        f = w & 0x3F
+        if f < 0x3C:
+            vi(is_) if f == 0x32 else vi(is_, it)
+        else:
+            sp = ((w >> 4) & 0x7C) | (w & 3)
+            if sp == 0x30:
+                read(is_, fields(dest)), write(it, fields(dest))
+            elif sp == 0x31:  # MR32: each field from the next
+                read(is_, [(k + 1) & 3 for k in fields(dest)]), write(it, fields(dest))
+            elif sp in (0x34, 0x36):
+                write(it, fields(dest)), vi(is_)
+            elif sp in (0x35, 0x37):
+                read(is_, fields(dest)), vi(it)
+            elif sp in (0x38, 0x3A):
+                read(is_, [fsf]), read(it, [ftf])
+            elif sp == 0x39:
+                read(it, [ftf])
+            elif sp == 0x3C:
+                read(is_, [fsf])
+            elif sp == 0x3D:
+                write(it, fields(dest)), vi(is_)
+            elif sp == 0x3E:
+                vi(is_)
+                writes.add(("vi", it & 15))
+            elif sp == 0x3F:
+                vi(it, is_)
+            elif sp == 0x64:
+                write(it, fields(dest))
+            elif sp == 0x6C:
+                vi(is_)
+            elif sp in EFU:
+                read(is_, [fsf] if sp >= 0x78 else [0, 1, 2, 3] if sp == 0x76 else xyz)
+    return reads, writes
+
+
+def stalls(pairs, preds):
+    """{pc: the cycles the pair waits before it issues}. A VF field an FMAC or a load wrote, and an integer register ILW
+    loaded, can be read 4 cycles after; the divider and the EFU take one operation at a time; WAITQ and WAITP wait for
+    them. What is still pending before each pair, along every path to it (the longest where paths join), to a fixed
+    point. The game's programs count on these waits: its shadow program reads Q six pairs after the division, one of
+    them held a cycle, and took the vertex before's Q without it."""
+    known = {pc: hazards(q) for pc, q in pairs.items()}
+    after, wait = {}, {pc: 0 for pc in pairs}
+    todo = set(pairs)
+    while todo:
+        pc = min(todo)
+        todo.remove(pc)
+        q = pairs[pc]
+        before = {}
+        for b in preds[pc]:
+            for k, n in after.get(b, {}).items():
+                before[k] = max(before.get(k, 0), n)
+        reads, writes = known[pc]
+        hold = max([before.get(k, 0) for k in reads], default=0)
+        if q.waitq or q.q_issue:
+            hold = max(hold, before.get("Q", 0))
+        if getattr(q, "waitp", False) or getattr(q, "p_issue", None):
+            hold = max(hold, before.get("P", 0))
+        wait[pc] = hold
+        out = {k: n - hold - 1 for k, n in before.items() if n > hold + 1}
+        for k in writes:
+            out[k] = 3
+        if q.q_issue:
+            out["Q"] = q.q_issue - 1
+        if getattr(q, "p_issue", None):
+            out["P"] = q.p_issue - 1
+        if out != after.get(pc):
+            after[pc] = out
+            todo |= {t for t in pairs if pc in preds[t]} if out or pc in after else set()
+    return wait
+
+
 def emit_program(name, mem, labels, lines):
     """One program as straight-line C++: a label per pair, jumps only at branches (after their delay slot), Q's and P's
     latencies checked where they are read. The arithmetic is flag-free (kuon_vu1.h, fast_*) wherever no flag read sees
@@ -284,23 +414,24 @@ def emit_program(name, mem, labels, lines):
     # read, back along every path through the program (fall-throughs, branches after their delay slot, JR to any
     # return point), past the 3 pairs it cannot see, to the first flag-setting pair. A path that reaches an entry
     # with nothing before it sees the flags the last program left (the game does not read them there).
+    returns = [q.pc + 16 for q in pairs.values() if getattr(q, "returns", False)]
+    preds = {pc: set() for pc in pairs}
+    for pc, q in pairs.items():
+        prev = pairs.get(pc - 8)
+        jumps = prev is not None and prev.branch
+        if jumps:
+            target = prev.branch[1]
+            for t in (returns if isinstance(target, str) else [target]):
+                if t in preds:
+                    preds[t].add(pc)
+        if pc in finals or (jumps and prev.branch[0] == "true"):
+            continue
+        if pc + 8 in preds:
+            preds[pc + 8].add(pc)
+    wait = stalls(pairs, preds)
     exact = set()
     if uses_mac:
         writes = lambda q: any("(ctx, " in b for b in q.ubody)
-        returns = [q.pc + 16 for q in pairs.values() if getattr(q, "returns", False)]
-        preds = {pc: set() for pc in pairs}
-        for pc, q in pairs.items():
-            prev = pairs.get(pc - 8)
-            jumps = prev is not None and prev.branch
-            if jumps:
-                target = prev.branch[1]
-                for t in (returns if isinstance(target, str) else [target]):
-                    if t in preds:
-                        preds[t].add(pc)
-            if pc in finals or (jumps and prev.branch[0] == "true"):
-                continue
-            if pc + 8 in preds:
-                preds[pc + 8].add(pc)
         for pc, q in pairs.items():
             if not q.reads_mac:
                 continue
@@ -310,22 +441,24 @@ def emit_program(name, mem, labels, lines):
                 if (at, min(back, 4)) in seen:
                     continue
                 seen.add((at, min(back, 4)))
-                if back >= 4 and writes(pairs[at]):
+                if writes(pairs[at]):  # (nearer than 4 pairs: seen when the pipeline waited between them)
                     exact.add(at)
-                    continue
+                    if back >= 4:
+                        continue
                 todo += [(b, back + 1) for b in preds[at]]
-    # The pipeline's slots: a read at cycle c takes slot c & 3, which the pair run at cycle c - 4 wrote (the pair 4 back
-    # along the path taken). Only those pairs, 4 back from a read along every path, write the slots; the others' writes
-    # were never read (a read fewer than 4 pairs after the entry takes the slots' first value, the flags at the call).
-    piped = set()
+    # The pipeline's slots: a read at cycle c takes slot c & 3, the flags as they were after cycle c - 4 (a pair's, or
+    # those of a cycle spent waiting). Only the pairs up to 4 back from a read along every path write the slots; the
+    # others' writes were never read (a read sooner after the entry takes the slots' first value, the flags at the call).
+    piped, near = set(), set()  # (near: the readers and the pairs up to 3 back, whose waiting cycles are slots too)
     if uses_mac:
         for pc, q in pairs.items():
             if not q.reads_mac:
                 continue
             level = {pc}
             for _ in range(4):
+                near |= level
                 level = {b for at in level for b in preds[at]}
-            piped |= level
+                piped |= level
     reads_status = any(getattr(p, "reads_status", False) for p in pairs.values())
     fast = re.compile(r"\b(add|sub|mul|madd|msub)\(ctx, ")
     convert = re.compile(r"\b(itof|ftoi)\(")  # (kuon_vu1.h's fast_itof / fast_ftoi)
@@ -354,6 +487,12 @@ def emit_program(name, mem, labels, lines):
         p = pairs[pc]
         lines.append(f"    L_{pc:x}:")
         lines.append("    {")
+        if wait[pc]:
+            if pc in near:
+                lines.append(f"        for (int k = 0; k < {wait[pc]}; ++k, ++cycle) {{ macPipe[cycle & 3] = ctx->vu0_mac; " +
+                             ("statusPipe[cycle & 3] = ctx->vu0_status; " if reads_status else "") + "}")
+            else:
+                lines.append(f"        cycle += {wait[pc]};")
         if p.waitq:
             lines.append("        if (qWaiting) { q = qPending; qWaiting = false; }")
         elif p.reads_q or p.q_issue:

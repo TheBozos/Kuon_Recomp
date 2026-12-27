@@ -141,6 +141,10 @@ namespace kuon::vu1
             for (int hops = 0; hops < 64; ++hops)
             {
                 const Program *p = programAt(from);
+                // KUON_VU1_CALLS=1: every start and hop, in order with KUON_TRACE_PRIMS' lines (study).
+                static const bool calls = std::getenv("KUON_VU1_CALLS") != nullptr;
+                if (calls)
+                    std::printf("[kuon:vu1] call 0x%x %s top %u itop %u\n", from, p ? p->name : "?", g_vu.top, g_vu.itop);
                 if (!p)
                 {
                     ++g_unknown;

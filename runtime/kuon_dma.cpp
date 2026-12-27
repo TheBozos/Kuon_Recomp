@@ -354,6 +354,14 @@ namespace kuon
         dmaStarted(2u, c);
     }
 
+    void sendVif1(uint32_t tag)
+    {
+        bozo::libs::IoState::Channel c;
+        c.chcr = 0x145; // chain mode, from memory, the tags sent
+        c.tadr = tag;
+        dmaStarted(1u, c);
+    }
+
     void installDrawing(bozo::libs::Libraries &libraries, uint8_t *ram)
     {
         const char *e = std::getenv("KUON_TRACE_DMA");

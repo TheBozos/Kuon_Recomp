@@ -21,6 +21,8 @@ namespace kuon
     void installDrawing(bozo::libs::Libraries &libraries, uint8_t *ram);
     // GIF packets the library would send with a GIF DMA of its own (libgraph's environments and images).
     void sendGif(uint32_t address, uint32_t qwords);
+    // A source chain to VIF1 from its first tag (the tags' VIF codes included).
+    void sendVif1(uint32_t tag);
     // Waits until the drawing thread has read every transfer started so far: before the frame is taken, a save state,
     // or a read of the GS's memory.
     void drainDrawing();

@@ -649,7 +649,8 @@ namespace kuon::gs
                     continue;
                 if (info.lastFrame + 2 >= g_frame && tbp >= t && tbp < t + info.blocks)
                 {
-                    if (tbp != t && g_pageUpload[(tbp >> 5) & 511] > info.lastSeq)
+                    // (At the target's first block too: Kuon's texture area begins at its effects' buffer, 0x2a00.)
+                    if (g_pageUpload[(tbp >> 5) & 511] > info.lastSeq)
                         continue;
                     if (base)
                         *base = t;
