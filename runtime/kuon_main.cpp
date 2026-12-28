@@ -29,7 +29,50 @@
 #include "bozo/app/device_pad.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
+#include <SDL3/SDL_messagebox.h>
 #endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace
+{
+    // The folder of this executable ("" when unknown). This and useStagedFolder are TLOTR_TTA_Recomp's (The Bozos).
+    std::filesystem::path executableFolder()
+    {
+#ifdef _WIN32
+        std::wstring buffer(32768, L'\0');
+        const DWORD n = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (n == 0 || n >= buffer.size())
+            return {};
+        buffer.resize(n);
+        return std::filesystem::path(buffer).parent_path();
+#else
+        std::error_code ec;
+        const std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", ec);
+        return ec ? std::filesystem::path() : self.parent_path();
+#endif
+    }
+
+    // A game folder staged by tools/kuon_build.py (the release's launcher builds it on the player's machine) holds what
+    // the build's absolute paths name in a developer's tree: the prepared ELF, disc.iso and kuon_symbols.txt beside the
+    // executable. Each is taken from there when present, so the folder can be moved; the command line still comes first.
+    void useStagedFolder(bozo::host::FreeOptions &options)
+    {
+        const std::filesystem::path here = executableFolder();
+        std::error_code ec;
+        // Only a folder the stage step made (it writes kuon_build.json), never a developer's build folder.
+        if (here.empty() || !std::filesystem::exists(here / "kuon_build.json", ec))
+            return;
+        for (const auto &[name, option] : {std::pair<const char *, std::string *>{"kuon.elf", &options.elf},
+                                           {"disc.iso", &options.iso}, {"kuon_symbols.txt", &options.symbolMap}})
+            if (std::filesystem::exists(here / name, ec))
+                *option = (here / name).string();
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -47,6 +90,7 @@ int main(int argc, char **argv)
     options.elf = KUON_DEFAULT_ELF;
     options.iso = KUON_DEFAULT_ISO;
     options.symbolMap = KUON_SYMBOL_MAP;
+    useStagedFolder(options);
     options.frames = window ? 0 : 600;
     options.printGameOutput = true;
     // The IOP modules advance while no frame ends (a boot that waits on an RPC server before its first frame).
@@ -117,6 +161,23 @@ int main(int argc, char **argv)
         std::printf("[kuon] memory cards in %s\n", options.cardDir.c_str());
     }
 #endif
+    // A start that fails says so: a player's game has no console window.
+    const auto fail = [&](const std::string &message)
+    {
+        std::fprintf(stderr, "%s\n", message.c_str());
+#ifdef KUON_WITH_WINDOW
+        if (window && !windowOptions.hidden && !console && options.padScript.empty())
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Kuon", message.c_str(), nullptr);
+#endif
+        return 2;
+    };
+    std::error_code found;
+    if (!std::filesystem::is_regular_file(options.iso, found))
+        return fail("The disc image was not found:\n  " + options.iso +
+                    "\n\nGive the path of your own copy of the game (SLUS-21007) with --iso FILE.");
+    if (!std::filesystem::is_regular_file(options.elf, found))
+        return fail("The game's executable was not found:\n  " + options.elf +
+                    "\n\nBuild the game first (the launcher, or scripts/build_runtime.sh), or give it with --elf FILE.");
     options.gameTag = "SLUS-21007"; // a save state loads only into this game
     if (const char *v = std::getenv("KUON_STALL_FIELDS"))
         options.stallFields = static_cast<uint32_t>(std::strtoul(v, nullptr, 0));
@@ -138,8 +199,7 @@ int main(int argc, char **argv)
     std::string error;
     if (!host.setUp(d, kuon_external_table, kuon_external_count, &registry, error))
     {
-        std::fprintf(stderr, "%s\n", error.c_str());
-        return 2;
+        return fail(error);
     }
     bozo::app::FramePacer pacer;
     pacer.setPaced(window);

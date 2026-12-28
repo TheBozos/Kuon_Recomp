@@ -8,6 +8,8 @@ SLUS_*
 *.IRX
 *.irx
 *.IMG
+*.bin
+*.cue
 *.BND
 *.bnd
 *.PSS
