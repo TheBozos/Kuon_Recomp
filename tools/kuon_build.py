@@ -380,7 +380,7 @@ class Build:
                                self.toolchain_key(), cmake_rc_flags(), ROOT, ENGINE, sys.executable, prev('extract'),
                                [file_stamp(os.path.join(ROOT,n)) for n in ('CMakeLists.txt','VERSION')],
                                [file_stamp(os.path.join(ENGINE,n)) for n in ('CMakeLists.txt','runtime/CMakeLists.txt')],
-                               file_stamp(os.path.join(self.kit,KIT_MANIFEST)) if self.kit else None)
+                               sha1_file(os.path.join(self.kit,KIT_MANIFEST)) if self.kit else None)
         if step == 'tools': return fingerprint(prev('configure'), tree_stamp(os.path.join(ENGINE,'recompiler'),SOURCE_EXTS),tree_stamp(os.path.join(ENGINE,'tools','externals'),SOURCE_EXTS))
         if step == 'recompile':
             return fingerprint(prev('tools'), *[tree_stamp(os.path.join(ROOT,d),SOURCE_EXTS+('.py','.csv','.patches')) for d in ('runtime','recomp','tools')],
@@ -1002,8 +1002,8 @@ def settle_source_times(out, kit, script=None):
     time: dated in the future, build.ninja stays older than CMakeLists.txt forever; dated before the player's last
     build (an update unzipped over a game built after the commit), a changed file is not compiled again. So before
     configure, tools/fresh_mtimes.py (Recomp_Tools' portkit, copied here so the release carries it) re-dates the
-    release's source files (release_files.txt) and the kit's FetchContent sources (deps/) from
-    <out>/source_times.json, and brings the rest of the kit (the toolchain) back from the future. A git checkout (no
+    release's source files (release_files.txt) and the kit's sources, toolchain and FFmpeg from <out>/source_times.json,
+    and brings the rest of the kit back from the future. A git checkout (no
     release_files.txt) is left alone."""
     listing = os.path.join(ROOT, 'release_files.txt')
     if not os.path.isfile(listing):
@@ -1014,8 +1014,11 @@ def settle_source_times(out, kit, script=None):
            '--built-marker', os.path.join(out, 'build', 'build.ninja')]
     if kit and os.path.isdir(kit):
         cmd += ['--clamp', kit]
-        if os.path.isdir(os.path.join(kit, 'deps')):
-            cmd += ['--track', os.path.join(kit, 'deps')]
+        # The toolchain and FFmpeg too: an update writes them again with new times, and every object depends on the
+        # compiler's headers, so without their old times back the whole game would be compiled again.
+        for part in ('deps', 'ucrt64', 'ffmpeg'):
+            if os.path.isdir(os.path.join(kit, part)):
+                cmd += ['--track', os.path.join(kit, part)]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
                        encoding='utf-8', errors='replace')
     text = ' '.join(p.stdout.split())
