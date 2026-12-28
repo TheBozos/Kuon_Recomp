@@ -238,6 +238,20 @@ def extract_tar_stream(cmd, dst, cwd):
         raise ReleaseError('%s: %s' % (' '.join(cmd[1:4]), err.strip()))
 
 
+def private_mentions(folder):
+    """The files of the source that hold a personal mail address (the big free providers') or the packager's home folder."""
+    home = os.path.basename(os.path.expanduser('~')).encode()
+    pattern = re.compile(rb'[\w.+-]+@(?:gmail|googlemail|outlook|hotmail|yahoo|icloud|proton|protonmail)\.\w+'
+                         rb'|(?:[/\\]Users|/home)[/\\]+' + re.escape(home) + rb'[/\\]', re.I)
+    found = []
+    for d, _s, names in os.walk(folder):
+        for n in names:
+            with open(os.path.join(d, n), 'rb') as f:
+                if pattern.search(f.read()):
+                    found.append(os.path.relpath(os.path.join(d, n), folder).replace('\\', '/'))
+    return sorted(found)
+
+
 def audit_tree(folder, allow_pe=False, rel_prefix=''):
     """The problems that would put something of the game in the release: names (disc files, generated folders, the
     game's file types) and contents (ELF, a PS2 IRX, an ISO9660 volume, a pack's magic). Returns a list of strings."""
@@ -426,6 +440,8 @@ class Release:
              os.path.join(self.source, 'cmake', 'bozo_engine_fetch.cmake')])
         if not os.path.isfile(os.path.join(self.source, ENGINE_DIR, '.release')):
             raise ReleaseError('the BozoEngine release was not fetched into %s' % os.path.join(self.source, ENGINE_DIR))
+        # The engine's development notes: no build reads them, and they name people and folders.
+        rmtree(os.path.join(self.source, ENGINE_DIR, 'docs'))
         # The list of the source's files: kuon_build removes the ones a newer release unzipped over this one no longer
         # has (CMake globs runtime/*.cpp: a deleted file left behind would still be compiled).
         files = sorted(os.path.relpath(os.path.join(d, n), self.source).replace('\\', '/')
@@ -437,6 +453,9 @@ class Release:
                    'version = %s\ncommit = %s\nengine = BozoEngine\nengine_version = %s\ndate = %s\n'
                    % (self.version, self.commit, self.engine_version,
                       time.strftime('%Y-%m-%d', time.gmtime(self.commit_date))))
+        private = private_mentions(self.source)
+        if private:
+            raise ReleaseError('the source export names a person\'s mail address or folder:\n  ' + '\n  '.join(private[:20]))
         problems = audit_tree(self.source, rel_prefix='source/')
         if problems:
             raise ReleaseError('the source export holds what looks like game data:\n  ' + '\n  '.join(problems[:20]))
