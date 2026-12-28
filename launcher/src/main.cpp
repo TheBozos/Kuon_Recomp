@@ -1170,8 +1170,8 @@ static void drawReady(App &app, float inner)
         dl->AddRect(k, ImVec2(k.x + S(38), k.y + S(30)), ui::rgba(ui::color::cross, 0.6f), S(7), 0, S(1));
         dl->AddText(ui::fonts.text, S(16), ImVec2(k.x + S(10), k.y + S(5)), ui::rgba(ui::color::cross), "F2");
         ImGui::SetCursorScreenPos(ImVec2(k.x + S(50), k.y + S(3)));
-        ui::text(L("In the game, F2 opens the settings: controls, video and cheats.",
-                   "En jeu, F2 ouvre les réglages : commandes, vidéo et astuces."),
+        ui::text(L("In the game, F2 opens the settings; video and cheats are also in its menus, under PC Options.",
+                   "En jeu, F2 ouvre les réglages ; la vidéo et les astuces sont aussi dans ses menus, sous PC Options."),
                  18, ui::color::inkDim);
     }
     else
@@ -1320,9 +1320,9 @@ static void drawSettings(App &app, float inner)
 {
     heading(L("Settings", "Réglages"));
     gap(2);
-    ui::textWrapped(L("Controls, video and cheats are in the game: press F2 while playing. Here, the window the game opens with.",
-                      "Les commandes, la vidéo et les astuces sont dans le jeu : appuyez sur F2 en jouant. Ici, la fenêtre "
-                      "avec laquelle le jeu démarre."),
+    ui::textWrapped(L("Controls, video (widescreen too) and cheats are in the game: F2, or PC Options in its menus. Here, the window it opens with.",
+                      "Les commandes, la vidéo (écran large aussi) et les astuces sont dans le jeu : F2, ou PC Options dans ses menus. "
+                      "Ici, la fenêtre avec laquelle il démarre."),
                     18, ui::color::inkDim);
     gap(10);
     VideoConfig &v = app.video;
@@ -1342,14 +1342,14 @@ static void drawSettings(App &app, float inner)
             changed = true;
         }
     }
-    gap(6);
-    ui::text(L("Resolution", "Résolution"), 17, ui::color::inkFaint);
+    // The size on the same row, so that the tab ends above the footer at the smallest window.
+    ImGui::SameLine(0, S(20));
     const auto sizes = offeredResolutions(win::monitorWidth(), win::monitorHeight());
     auto label = [&](int w, int h)
     {
         char buf[96];
         if (w == 0)
-            std::snprintf(buf, sizeof(buf), L("Game default (960 \xC3\x97 720)", "Par défaut (960 \xC3\x97 720)"));
+            std::snprintf(buf, sizeof(buf), L("Default (960 \xC3\x97 720)", "Par défaut (960 \xC3\x97 720)"));
         else
             std::snprintf(buf, sizeof(buf), "%d \xC3\x97 %d", w, h);
         return std::string(buf);
@@ -1358,7 +1358,7 @@ static void drawSettings(App &app, float inner)
         ui::text(L("The monitor's own size.", "La taille de l'écran."), 18, ui::color::inkDim);
     else
     {
-        ImGui::SetNextItemWidth(S(320));
+        ImGui::SetNextItemWidth(S(250));
         ImGui::PushFont(ui::fonts.text, S(18));
         if (ImGui::BeginCombo("##resolution", label(v.width, v.height).c_str()))
         {

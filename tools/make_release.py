@@ -1379,7 +1379,8 @@ Install
      "Windows protected your PC": click "More info", then "Run anyway".
   3. Click "Select your disc image..." and pick your USA disc image.
   4. Click "Prepare the game". It takes a few minutes, once. You can stop it; it continues later.
-  5. Click "Play". In the game, F2 opens the settings (video, controls, save states, cheats).
+  5. Click "Play". In the game, F2 opens the settings (video, controls, save states, cheats);
+     video, cheats and Close Game are also in the game's own menus.
 
 In the game
   F2 settings, F5 / F7 save and load a save state, F11 full screen, F12 a screenshot, ` (held) fast forward.
@@ -1431,7 +1432,8 @@ Installation
      « Windows a protégé votre ordinateur », cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
   3. Cliquez sur « Choisir votre image disque... » et choisissez votre image du disque américain.
   4. Cliquez sur « Préparer le jeu ». Cela prend quelques minutes, une seule fois. Vous pouvez l'arrêter ; la suite reprendra.
-  5. Cliquez sur « Jouer ». En jeu, F2 ouvre les réglages (vidéo, commandes, sauvegardes d'état, astuces).
+  5. Cliquez sur « Jouer ». En jeu, F2 ouvre les réglages (vidéo, commandes, sauvegardes d'état, astuces) ;
+     la vidéo, les astuces et Close Game sont aussi dans les menus du jeu.
 
 En jeu
   F2 réglages, F5 / F7 sauvegarde et chargement d'état, F11 plein écran, F12 capture d'écran, ` (maintenu) avance rapide.
@@ -1507,7 +1509,8 @@ Install
   2. Run Kuon_Recomp_Bozo/kuon-launcher.
   3. Click "Select your disc image..." and pick your North American disc image.
   4. Click "Prepare the game". It takes a few minutes, once. You can stop it; it continues later.
-  5. Click "Play". In the game, F2 opens controls, video and cheats.
+  5. Click "Play". In the game, F2 opens controls, video and cheats; video, cheats and Close Game
+     are also in the game's own menus.
   Without the launcher: python3 source/tools/kuon_build.py --disc <your image> --out build --game game, then
   game/play_kuon.sh.
 

@@ -600,8 +600,8 @@ class Build:
         cmd = [self.tool('cmake'), '-S', ROOT, '-B', self.cmake_build, '-G', 'Ninja',
                '-DCMAKE_BUILD_TYPE=' + self.args.build_type,
                '-DBOZO_ENGINE_DIR=' + fwd(ENGINE),
-               '-DKuon_GAME_DIR=' + fwd(self.disc_dir), '-DKuon_ISO=' + fwd(os.path.join(self.game,'disc.iso')),
-               '-DBOZO_BUILD_TOOLS=OFF', '-DBUILD_TESTING=OFF', '-DKuon_GUI_SUBSYSTEM=ON', '-DKuon_WINDOW=ON',
+               '-DKUON_GAME_DIR=' + fwd(self.disc_dir), '-DKUON_ISO=' + fwd(os.path.join(self.game,'disc.iso')),
+               '-DBOZO_BUILD_TOOLS=OFF', '-DBUILD_TESTING=OFF', '-DKUON_GUI_SUBSYSTEM=ON', '-DKUON_WINDOW=ON',
                '-DPython3_EXECUTABLE=' + fwd(sys.executable),
                '-DCMAKE_C_COMPILER=' + self.tool('gcc'), '-DCMAKE_CXX_COMPILER=' + self.tool('g++'),
                '-DCMAKE_MAKE_PROGRAM=' + self.tool('ninja')] + cmake_rc_flags()
@@ -610,11 +610,11 @@ class Build:
             flags = {'RelWithDebInfo': '-O2 -DNDEBUG', 'Debug': '-O0'}[self.args.build_type]
             cmd += ['-DCMAKE_%s_FLAGS_%s=%s' % (lang, self.args.build_type.upper(), flags) for lang in ('C', 'CXX')]
         if self.ffmpeg_root:
-            cmd.append('-DKuon_FFMPEG_ROOT=' + fwd(self.ffmpeg_root))
+            cmd.append('-DKUON_FFMPEG_ROOT=' + fwd(self.ffmpeg_root))
         else:
             if os.name != 'nt':
                 # The system's FFmpeg through pkg-config, never a build/ffmpeg left by a Windows build of this tree.
-                cmd.append('-DKuon_FFMPEG_ROOT=')
+                cmd.append('-DKUON_FFMPEG_ROOT=')
             pkg = os.path.join(self.find_toolchain(), 'pkg-config' + EXE)
             if os.path.isfile(pkg):
                 cmd.append('-DPKG_CONFIG_EXECUTABLE=' + pkg)

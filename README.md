@@ -48,7 +48,7 @@ or listened to its sound.
 | The IOP sound and stream modules translated to C++ and running; every room's sound banks load; not listened to | 🧪 |
 | Keyboard and gamepad in a window | 🧪 |
 | One play-through from Begin to the last ending, without cheats | ⏳ |
-| Player zip and launcher | ⏳ |
+| Player zip and launcher: built, updated and checked from the zip alone; not released yet | 🧪 |
 | Linux build: every room, the first stage and a save give the same game state as on Windows; run under WSL only, not on a Linux PC | 🧪 |
 
 ✅ works · 🧪 done, not tested in the game · 🔧 in progress · ⏳ not reached yet
@@ -63,6 +63,13 @@ On the title screen, in the Select menu, in Settings and Quit, and in the pause,
 - **Cheats**: four switches, *Get Item* and *Go to Room*.
 
 **F2** opens the engine's window with the same options.
+
+## Playing
+
+There is no download yet. The player's zip holds a launcher and a build kit, and nothing of the game: the launcher checks your
+disc image (`.iso`, or `.bin` with its `.cue`), builds the game from it on your PC, offline, and starts it. On Linux the
+launcher uses the system's compiler and names the packages to install when one is missing. Saves and settings are in
+`%APPDATA%\Kuon_Recomp`, or `~/.local/share/kuon-recomp`.
 
 ## Building
 

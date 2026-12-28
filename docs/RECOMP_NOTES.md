@@ -235,10 +235,26 @@ makes the bot use another build (`tools/kuon_play.py`).
   renderer (3 of 3) and on Windows. The cause is not known: the driver is suspected, not proven. To look at again on a real Linux driver.
 - Not tried: a window on screen, sound, a pad, `scripts/extract_iso.sh` (`bsdtar` was not installed), a real Linux PC.
 
+## The player's download (2026-12-28)
+
+Taken from TMB_Recomp's and ROTK's tools (MIT, `launcher/LICENSE`), without the texture step: Kuon's build only recompiles.
+
+- `tools/make_release.py --version X.Y.Z --kit <kit> --out <folder> [--with-sources]` makes the Windows zip from a **commit**;
+  `--linux`, run in Linux, the `.tar.gz`. `CHANGELOG.md` must have the version's section and `VERSION` its number. It refuses anything
+  named or shaped like the game's files. The sources zip (the GPL programs' sources) goes with the Windows zip on the release page.
+- `tools/make_build_kit.py` makes the kit (compiler, CMake, Python, FFmpeg, SDL3, ImGui). The team's kits with the same pinned versions
+  can be given to `--kit`: their versions are checked.
+- `tools/kuon_build.py` is what the launcher runs: verify, extract, configure, tools, recompile, compile, stage. The game folder
+  (`kuon.exe`, `kuon.elf`, `disc.iso`, `kuon_symbols.txt`) can be moved: `kuon` looks beside itself when `kuon_build.json` is there.
+  `disc.iso` is a hard link to the player's image on the same drive, else a copy.
+- `tools/apply_update.py` is the launcher's Update button; `recomplauncher.json` is for RecompLauncher.
+- `PS2X_USER_DIR` moves the saves and settings, for tests. `Kuon Launcher.exe --self-check <a file that is not a disc> --report <file>`
+  opens no window; on Linux `SDL_VIDEODRIVER=offscreen kuon-launcher --selftest <iso> --screens --shots <folder>` draws the screens unseen.
+
 ## What is missing, in order
 
 1. The window with sound and a real pad; a whole play-through; the bosses and the fights the bot does not win.
-2. The player zip and launcher; the port on a real Linux PC (window on screen, sound, pad).
+2. The port on a real Linux PC (window on screen, sound, pad).
 3. In the engine (for its maintainers): the native `sceDmaSend` not calling `dmaStarted`; `ReleaseWaitThread` in the module host; `recompile.py` finding entries reached
    only by a tail jump or following one.
    `Libsd::voiceTrans` answering the size rounded up to 64 as the disc's library does; `sceMcGetDir`'s answer for a missing name; a tail jump
