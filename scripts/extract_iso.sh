@@ -4,6 +4,7 @@
 # (ALL.BND and the movies are read from it; DUMMY2.OUT is 512 MiB of zeros).
 source "$(dirname "$0")/common.sh"
 ISO="${1:-}"
+command -v bsdtar > /dev/null || { echo "bsdtar is missing (Debian, Ubuntu: apt install libarchive-tools; Fedora: bsdtar)"; exit 1; }
 [ -f "$ISO" ] || { echo "usage: $0 <iso>"; exit 1; }
 mkdir -p "$GAME_DIR"
 bsdtar -xf "$ISO" -C "$GAME_DIR" SYSTEM.CNF SLUS_210.07 IOP

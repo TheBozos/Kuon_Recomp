@@ -11,6 +11,8 @@ import subprocess
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+BUILD = pathlib.Path(os.environ.get('KUON_BUILD') or ROOT / 'build/bozo')
+EXE = '.exe' if os.name == 'nt' else ''
 BUTTONS = {'SELECT': 1, 'L3': 2, 'R3': 4, 'START': 8, 'UP': 0x10, 'RIGHT': 0x20, 'DOWN': 0x40, 'LEFT': 0x80,
            'L2': 0x100, 'R2': 0x200, 'L1': 0x400, 'R1': 0x800, 'TRIANGLE': 0x1000, 'CIRCLE': 0x2000, 'CROSS': 0x4000,
            'SQUARE': 0x8000}
@@ -27,10 +29,10 @@ class Ended(Exception):
 class Game:
     def __init__(self, state=None, args=(), env=None, exe=None, log=None, captures=None):
         if captures:
-            exe = exe or ROOT / 'build/bozo/kuon.exe'
+            exe = exe or BUILD / f'kuon{EXE}'
             pathlib.Path(captures).mkdir(parents=True, exist_ok=True)
             args = ['--hidden', '--no-vsync', '--capture-dir', str(captures), *args]
-        exe = exe or os.environ.get('KUON_EXE') or ROOT / 'build/bozo/kuon-headless.exe'
+        exe = exe or os.environ.get('KUON_EXE') or BUILD / f'kuon-headless{EXE}'
         command = [str(exe), '--console', '--frames', '0', '--quiet', *args]
         if state:
             command += ['--load-state', str(state)]

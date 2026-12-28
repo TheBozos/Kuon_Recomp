@@ -4,10 +4,10 @@
 
 # Kuon_Recomp
 
-**A native PC port of *Kuon* (NTSC-U, `SLUS-21007`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
+**A native PC port of *Kuon* (NTSC-U, `SLUS-21007`), made by statically recompiling the game's PlayStation 2 code to C++. For Windows and Linux.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
-![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
 ![Status](https://img.shields.io/badge/status-every%20room%20runs-e0a100)
@@ -49,7 +49,7 @@ or listened to its sound.
 | Keyboard and gamepad in a window | 🧪 |
 | One play-through from Begin to the last ending, without cheats | ⏳ |
 | Player zip and launcher | ⏳ |
-| Linux build | ⏳ |
+| Linux build: every room, the first stage and a save give the same game state as on Windows; run under WSL only, not on a Linux PC | 🧪 |
 
 ✅ works · 🧪 done, not tested in the game · 🔧 in progress · ⏳ not reached yet
 
@@ -66,7 +66,9 @@ On the title screen, in the Select menu, in Settings and Quit, and in the pause,
 
 ## Building
 
-You need your own disc image. On Windows, from an MSYS2 UCRT64 shell with GCC, CMake and Ninja:
+You need your own disc image, GCC (C++20), CMake, Ninja and Python 3. On Windows, use an MSYS2 UCRT64 shell. On Linux, also
+install `bsdtar` (Debian and Ubuntu: `libarchive-tools`) and the development packages of FFmpeg (`libavcodec`, `libavutil`),
+OpenGL, X11, Wayland and the sound system (ALSA, PulseAudio or PipeWire).
 
 ```bash
 git clone https://github.com/TheBozos/Kuon_Recomp.git

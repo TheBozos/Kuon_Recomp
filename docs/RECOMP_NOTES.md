@@ -219,10 +219,26 @@ with the records in `scripts/routes` (`--wide 21:9`: the play must be the same).
 `KUON_TRACE_UPLOADS`, `KUON_TRACE_PRIMS` and `KUON_TRACE_DMA_FROM` count the reader's own frames, which run behind the
 capture's by the movie's.
 
+## Linux (2026-12-28)
+
+Built with GCC 15.2 on Ubuntu 26.04 under WSL2, with the distribution's FFmpeg 8; no source change was needed. `KUON_BUILD=<folder>`
+makes the bot use another build (`tools/kuon_play.py`).
+
+- `tools/kuon_check.py`: both routes the same as the state recorded on Windows (193 + 40 samples).
+- The 45 rooms in the three phases, 240 frames each after a warp from the same save state: same frame, mode, life, position and
+  flags as Windows. Save states made on Windows load. A save writes the same bytes to the card.
+- Pictures (hidden window; title, a room at 21:9, menus, PC Options): with the same GPU (WSL's d3d12 driver) at
+  most 3 of 255 apart from Windows. With Mesa's software renderer, the credits film too, at most 9, but for one frame up to 44 that shows
+  two views over each other (it looks like a cross-fade; the frames after it agree).
+- **WSL's d3d12 driver stops** when one save state (`k`, Kuon Phase) is loaded: none of 16 runs gave a picture, the main thread waiting inside
+  `libgallium` below a texture upload (`Renderer::Gpu::texture`). `GALLIUM_THREAD=0` changes nothing. The same state is fine with the software
+  renderer (3 of 3) and on Windows. The cause is not known: the driver is suspected, not proven. To look at again on a real Linux driver.
+- Not tried: a window on screen, sound, a pad, `scripts/extract_iso.sh` (`bsdtar` was not installed), a real Linux PC.
+
 ## What is missing, in order
 
 1. The window with sound and a real pad; a whole play-through; the bosses and the fights the bot does not win.
-2. The player zip and launcher; Linux.
+2. The player zip and launcher; the port on a real Linux PC (window on screen, sound, pad).
 3. In the engine (for its maintainers): the native `sceDmaSend` not calling `dmaStarted`; `ReleaseWaitThread` in the module host; `recompile.py` finding entries reached
    only by a tail jump or following one.
    `Libsd::voiceTrans` answering the size rounded up to 64 as the disc's library does; `sceMcGetDir`'s answer for a missing name; a tail jump
