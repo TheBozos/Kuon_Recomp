@@ -48,7 +48,7 @@ or listened to its sound.
 | The IOP sound and stream modules translated to C++ and running; every room's sound banks load; not listened to | 🧪 |
 | Keyboard and gamepad in a window | 🧪 |
 | One play-through from Begin to the last ending, without cheats | ⏳ |
-| Player zip and launcher: built, updated and checked from the zip alone; not released yet | 🧪 |
+| Player zip and launcher: 0.1.0 released; built, updated and checked from the zip alone, the launcher's window not yet used by hand on Windows | 🧪 |
 | Linux build: every room, the first stage and a save give the same game state as on Windows; run under WSL only, not on a Linux PC | 🧪 |
 
 ✅ works · 🧪 done, not tested in the game · 🔧 in progress · ⏳ not reached yet
@@ -66,7 +66,11 @@ On the title screen, in the Select menu, in Settings and Quit, and in the pause,
 
 ## Playing
 
-There is no download yet. The player's zip holds a launcher and a build kit, and nothing of the game: the launcher checks your
+**[Download the latest release](https://github.com/TheBozos/Kuon_Recomp/releases/latest)**: `Kuon_Recomp-<version>-bozo.zip` for
+Windows 10 / 11, `Kuon_Recomp-<version>-linux.tar.gz` for Linux. Unzip it, open the launcher, choose your disc image, **Prepare the
+game**, then **Play**.
+
+The download holds a launcher and a build kit, and nothing of the game: the launcher checks your
 disc image (`.iso`, or `.bin` with its `.cue`), builds the game from it on your PC, offline, and starts it. On Linux the
 launcher uses the system's compiler and names the packages to install when one is missing. Saves and settings are in
 `%APPDATA%\Kuon_Recomp`, or `~/.local/share/kuon-recomp`.
