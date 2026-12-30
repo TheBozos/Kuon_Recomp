@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-30
+
 ### Fixed
 - Slow play and broken sound on slower processors ([#1](https://github.com/TheBozos/Kuon_Recomp/issues/1)): preparing the picture takes a third of the time or less. The pictures are the same.
 
