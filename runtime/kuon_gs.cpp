@@ -804,7 +804,13 @@ namespace kuon::gs
                                     d.vertices[k].u, d.vertices[k].v, d.vertices[k + step - 1].u, d.vertices[k + step - 1].v, d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
                     if (q.x0 <= 1.0f && q.x1 >= w - 1.0f)
                     {
-                        layer += !scene && q.y0 <= 1.0f && q.y1 >= g_screenHeight - 1.0f; // (what dims a menu under a question)
+                        const bool whole = !scene && q.y0 <= 1.0f && q.y1 >= g_screenHeight - 1.0f;
+                        layer += whole; // (what dims a menu under a question)
+                        // What a backdrop is drawn over, from its own texture, shows through its holes (the eyes of the
+                        // title's paintings): it is stretched with it.
+                        if (whole && m.textured)
+                            std::erase_if(quads, [&](const Quad &under) { return !under.font && draws[under.draw].material.textured &&
+                                                                                 draws[under.draw].material.tex0 == m.tex0; });
                         continue;
                     }
                     q.glyph = font || (m.textured && q.x1 - q.x0 <= 34.0f && q.y1 - q.y0 <= 34.0f); // (the buttons' icons in a line)

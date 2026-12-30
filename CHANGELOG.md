@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- The eyes of the women on the title screen's paintings are in their place in widescreen and ultrawide ([#2](https://github.com/TheBozos/Kuon_Recomp/issues/2)).
+
 ## [0.1.1] - 2026-12-30
 
 ### Fixed
