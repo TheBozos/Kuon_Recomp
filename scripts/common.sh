@@ -6,7 +6,8 @@ export PATH="/c/msys64/ucrt64/bin:$HOME/.local/share/mise/shims:$PATH"
 GAME_DIR="$ROOT/game"
 ELF="$GAME_DIR/SLUS_210.07"
 GAME_BUILD="${GAME_BUILD:-$ROOT/build/bozo}"
-JOBS="${JOBS:-$(nproc)}"
+# At most 8 by default: every job holds memory, and the rest of the PC needs some.
+JOBS="${JOBS:-$(( $(nproc) < 8 ? $(nproc) : 8 ))}"
 
 # Native executables carry .exe on Windows (MSYS2).
 EXE=""
