@@ -152,7 +152,8 @@ namespace kuon::vu1
         uint32_t first, pairs;
         uint64_t hash;
         const char *name;
-        uint32_t (*run)(R5900Context *, Vu1Io &, uint32_t pc);
+        uint32_t (*run)(R5900Context *, Vu1Io &, uint32_t pc); // from where the game starts it, its registers locals (kuon_vu1_regs.h)
+        uint32_t (*any)(R5900Context *, Vu1Io &, uint32_t pc); // from any pair, its registers in the context
         const uint32_t *words; // (pairs - first) * 2: lower, upper
     };
     extern const Program kPrograms[];

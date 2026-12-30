@@ -156,6 +156,17 @@ that the programs were started at empty addresses and the phase selection had no
 pairs after its division and relies on one such wait. Without it each batch's first vertex took the Q before, and the shadow
 drew black shapes across the picture. `KUON_VU1_CALLS=1` lists every program start.
 
+**Speed of the drawing (2026-12-30).** 0.1.0 read VIF1, ran VU1 and read the GS packets on one thread: 25 to 44 million cycles a
+frame, against 8 for the game itself and 1.3 ms for the graphics card. On a slow processor the game fell to 37 frames a second,
+and with it the sound, which is made frame by frame (issue 1). Now: two threads (`runtime/kuon_dma.cpp`: VIF1 with VU1, then the GS
+reader); the VU1 programs keep their registers in local variables (`runtime/kuon_vu1_regs.h`; the older form serves a start in the
+middle of a program); a primitive whose registers did not change goes straight into its batch (`g_same` in `runtime/kuon_gs.cpp`:
+a new register that `emit` reads must be written with `change`). The busiest thread is at 6.5 to 10.4 million cycles; the night
+scene takes 4.4 ms a frame instead of 18.9 on four cores, 14.1 instead of 46.7 on one. To compare: `KUON_DRAW_THREAD=1` (one
+thread) or `=0` (the game's), `KUON_DRAW_HASH=1` (a number for each frame's draws), `KUON_VU1_CHECK=1` (both forms of each program).
+Compare draws, not pictures: with no frame cap the frames shown differ from run to run, and so does what an effect that uses the
+last picture shown starts from.
+
 **First stage.** `scripts/routes/first_stage.txt` begins the Yin Phase, skips the scenes and walks in "Garden: West" (control
 from about frame 3800). Seen: phase and difficulty selection, the opening letter, loading screens, the scenes with their subtitles,
 walking with the D-pad, collisions, a camera change, the button animations, the in-game menu (Select) and the pause (Start).

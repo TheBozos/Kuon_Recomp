@@ -6,6 +6,7 @@
 //
 // KUON_TRACE_DMA=<n>: the first <n> transfers of each channel counted (VIF commands, GIF packets of each kind), from
 // frame KUON_TRACE_DMA_FROM (default 0).
+#include "bozo/app/profiler.h"
 #include "kuon_port.h"
 #include "kuon_gs.h"
 #include "kuon_vu1.h"
@@ -22,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -155,6 +157,8 @@ namespace kuon
                         reglist, image, primitives);
         }
 
+        void gsDirect(const uint8_t *data, size_t size); // to the GS reader, or its thread
+
         // VIF1's DIRECT / DIRECTHL payloads, in order, to the GS reader; the other codes skipped by their sizes.
         // VIF1's stream: DIRECT / DIRECTHL payloads to the GS reader (PATH2), everything else to the VU1 path
         // (runtime/kuon_vu1.cpp: unpacks, MPG, MSCAL: the translated programs, whose kicks reach the reader as PATH1).
@@ -169,7 +173,7 @@ namespace kuon
                     i = (i + 1 + 3) & ~size_t(3);
                     const size_t words = i < w.size() ? std::min(4 * q, w.size() - i) : 0;
                     if (words)
-                        kuon::gs::packets(reinterpret_cast<const uint8_t *>(w.data() + i), words * 4);
+                        gsDirect(reinterpret_cast<const uint8_t *>(w.data() + i), words * 4);
                     i += 4 * q;
                     continue;
                 }
@@ -181,80 +185,157 @@ namespace kuon
             }
         }
 
-        // The drawing thread: the transfers' words, copied from RAM as each one starts (the game thread's part), are read
-        // in order on a thread of their own: VIF1's codes with the VU1 programs they start, and the GS reader with the
-        // renderer's draws, as the console's VIF1, VU1 and GS run beside the EE. Nothing of it goes back to the game (VU1
-        // and the GS write no RAM here), so the game runs the same. The game thread waits for it at each frame's end
-        // (the renderer's frame is taken then), before a save state or a reset, and before the GS's memory is read back.
-        // KUON_DRAW_THREAD=0: all on the game thread (comparison); so too while KUON_TRACE_DMA or KUON_TRACE_TADR trace.
+        // The drawing threads. The transfers' words, copied from RAM as each one starts (the game thread's part), are read in
+        // order beside the game, as the console's VIF1, VU1 and GS run beside the EE. Two threads, one after the other, as
+        // the console's parts are: the first takes VIF1's codes and the VU1 programs they start, the second is the GS reader
+        // with the renderer's draws, given in their order what the first passes on (Chunk). Nothing of it goes back to the
+        // game (VU1 and the GS write no RAM here), so the game runs the same. The game thread waits for both at each frame's
+        // end (the renderer's frame is taken then), before a save state or a reset, and before the GS's memory is read back.
+        // KUON_DRAW_THREAD=1: both parts on one thread; =0: all on the game thread (comparison; so too while KUON_TRACE_DMA
+        // or KUON_TRACE_TADR trace).
         void drawVif(const std::vector<uint32_t> &w);
         uint8_t g_trail = 0; // the part of the afterimage the transfers now belong to (kuon_gs.h, setTrail)
+        const int g_drawThreads = [] { const char *e = std::getenv("KUON_DRAW_THREAD"); return e && *e >= '0' && *e <= '2' ? *e - '0' : 2; }();
+
+        // What the GS reader is given: VU1's packets (their bytes here), DIRECT's (where they lie in the transfer's words)
+        // and MARKs.
+        struct Chunk
+        {
+            static constexpr size_t kBytes = 256 * 1024;
+            struct Op
+            {
+                const uint8_t *data = nullptr; // null: a MARK
+                uint32_t size = 0;             // (its number)
+                kuon::gs::Path path = kuon::gs::Path::Direct;
+            };
+            std::unique_ptr<uint8_t[]> bytes;
+            size_t used = 0, direct = 0;
+            std::vector<Op> ops;
+            bool movie = false; // a movie played when the transfer started (the game thread's, read as it was)
+            uint8_t trail = 0;  // the afterimage's part it draws (setTrail)
+            std::vector<uint32_t> words; // the transfer's, with its last chunk
+        };
+
+        // Jobs done in their order on a thread of its own.
+        template <class Job>
+        class Worker
+        {
+        public:
+            Worker(const char *name, void (*run)(Job &)) : m_name(name), m_run(run) {}
+            void push(Job &&job)
+            {
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (!m_started)
+                    {
+                        m_started = true;
+                        std::thread([this] { loop(); }).detach();
+                    }
+                    m_jobs.push_back(std::move(job));
+                }
+                m_work.notify_one();
+            }
+            void drain()
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                m_done.wait(lock, [this] { return m_jobs.empty() && !m_busy; });
+            }
+
+        private:
+            void loop()
+            {
+                bozo::app::profiler::registerThread(m_name);
+                std::unique_lock<std::mutex> lock(m_mutex);
+                for (;;)
+                {
+                    m_work.wait(lock, [this] { return !m_jobs.empty(); });
+                    Job job = std::move(m_jobs.front());
+                    m_jobs.pop_front();
+                    m_busy = true;
+                    lock.unlock();
+                    m_run(job);
+                    lock.lock();
+                    m_busy = false;
+                    if (m_jobs.empty())
+                        m_done.notify_all();
+                }
+            }
+            const char *m_name;
+            void (*m_run)(Job &);
+            std::mutex m_mutex;
+            std::condition_variable m_work, m_done;
+            std::deque<Job> m_jobs;
+            bool m_busy = false, m_started = false;
+        };
+
+        // Emptied buffers, kept for the next transfers.
+        template <class T>
+        class Spare
+        {
+        public:
+            T take()
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (m_kept.empty())
+                    return {};
+                T out = std::move(m_kept.back());
+                m_kept.pop_back();
+                return out;
+            }
+            void give(T &&x)
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (m_kept.size() < 64)
+                    m_kept.push_back(std::move(x));
+            }
+
+        private:
+            std::mutex m_mutex;
+            std::vector<T> m_kept;
+        };
+
         struct DrawThread
         {
             struct Job
             {
                 uint32_t channel = 0;
-                bool movie = false; // a movie played when it started (the game thread's, read as it was)
-                uint8_t trail = 0;  // the afterimage's part it draws (setTrail)
+                bool movie = false;
+                uint8_t trail = 0;
                 std::vector<uint32_t> words;
             };
-            std::mutex mutex;
-            std::condition_variable work, done;
-            std::deque<Job> jobs;
-            std::vector<std::vector<uint32_t>> spare; // emptied word buffers, kept for the next transfers
-            bool busy = false, started = false;
+            Spare<std::vector<uint32_t>> buffers;
+            Spare<Chunk> chunks;
+            Worker<Job> vif{"drawing", [](Job &job) { drawThreadRun(job); }};
+            Worker<Chunk> gs{"gs reader", [](Chunk &c) { drawThreadRead(c); }};
+            Chunk chunk; // the one being filled (the first thread's)
+            bool filling = false;
 
-            void run()
+            static void drawThreadRun(Job &job);
+            static void drawThreadRead(Chunk &c);
+
+            void begin(const Job &job)
             {
-                std::unique_lock<std::mutex> lock(mutex);
-                for (;;)
-                {
-                    work.wait(lock, [this] { return !jobs.empty(); });
-                    Job job = std::move(jobs.front());
-                    jobs.pop_front();
-                    busy = true;
-                    lock.unlock();
-                    kuon::gs::setMovie(job.movie);
-                    kuon::gs::setTrail(job.trail);
-                    if (job.channel == 1u)
-                        drawVif(job.words);
-                    else
-                        kuon::gs::packets(reinterpret_cast<const uint8_t *>(job.words.data()), job.words.size() * 4);
-                    job.words.clear();
-                    lock.lock();
-                    if (spare.size() < 64)
-                        spare.push_back(std::move(job.words));
-                    busy = false;
-                    if (jobs.empty())
-                        done.notify_all();
-                }
+                chunk = chunks.take();
+                if (!chunk.bytes)
+                    chunk.bytes.reset(new uint8_t[Chunk::kBytes]);
+                chunk.used = chunk.direct = 0;
+                chunk.ops.clear();
+                chunk.movie = job.movie;
+                chunk.trail = job.trail;
             }
-            void push(uint32_t channel, std::vector<uint32_t> &&words)
+            // Enough for the reader to go on with: passed on, the transfer continued in another.
+            void more()
             {
-                {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    if (!started)
-                    {
-                        started = true;
-                        std::thread([this] { run(); }).detach();
-                    }
-                    jobs.push_back(Job{channel, kuon::moviePlaying(), g_trail, std::move(words)});
-                }
-                work.notify_one();
-            }
-            std::vector<uint32_t> buffer()
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                if (spare.empty())
-                    return {};
-                std::vector<uint32_t> out = std::move(spare.back());
-                spare.pop_back();
-                return out;
+                Job next;
+                next.movie = chunk.movie;
+                next.trail = chunk.trail;
+                gs.push(std::move(chunk));
+                begin(next);
             }
             void drain()
             {
-                std::unique_lock<std::mutex> lock(mutex);
-                done.wait(lock, [this] { return jobs.empty() && !busy; });
+                vif.drain();
+                gs.drain();
             }
         };
         DrawThread &drawThread()
@@ -262,7 +343,63 @@ namespace kuon
             static DrawThread *s_thread = new DrawThread; // (never destroyed: its thread may still wait at exit)
             return *s_thread;
         }
-        const bool g_drawThreadOn = [] { const char *e = std::getenv("KUON_DRAW_THREAD"); return !(e && *e == '0'); }();
+        void DrawThread::drawThreadRun(Job &job)
+        {
+            DrawThread &d = drawThread();
+            if (g_drawThreads == 1)
+            {
+                kuon::gs::setMovie(job.movie);
+                kuon::gs::setTrail(job.trail);
+                if (job.channel == 1u)
+                    drawVif(job.words);
+                else
+                    kuon::gs::packets(reinterpret_cast<const uint8_t *>(job.words.data()), job.words.size() * 4);
+                job.words.clear();
+                d.buffers.give(std::move(job.words));
+                return;
+            }
+            d.begin(job);
+            d.filling = true;
+            if (job.channel == 1u)
+                drawVif(job.words);
+            else
+                gsDirect(reinterpret_cast<const uint8_t *>(job.words.data()), job.words.size() * 4);
+            d.filling = false;
+            d.chunk.words = std::move(job.words); // (its data stays where the packets point to)
+            d.gs.push(std::move(d.chunk));
+        }
+
+        void DrawThread::drawThreadRead(Chunk &c)
+        {
+            kuon::gs::setMovie(c.movie);
+            kuon::gs::setTrail(c.trail);
+            for (const Chunk::Op &op : c.ops)
+                if (op.data)
+                    kuon::gs::packets(op.data, op.size, op.path);
+                else
+                    kuon::gs::setHidden(static_cast<uint16_t>(op.size));
+            DrawThread &d = drawThread();
+            if (c.words.capacity())
+            {
+                c.words.clear();
+                d.buffers.give(std::move(c.words));
+                c.words = {};
+            }
+            d.chunks.give(std::move(c));
+        }
+
+        void gsDirect(const uint8_t *data, size_t size)
+        {
+            if (g_drawThreads == 2 && drawThread().filling)
+            {
+                Chunk &c = drawThread().chunk;
+                c.ops.push_back({data, static_cast<uint32_t>(size), kuon::gs::Path::Direct});
+                if ((c.direct += size) >= Chunk::kBytes || c.ops.size() >= 512)
+                    drawThread().more();
+            }
+            else
+                kuon::gs::packets(data, size);
+        }
 
         void dmaStarted(uint32_t channel, const bozo::libs::IoState::Channel &c)
         {
@@ -300,9 +437,9 @@ namespace kuon
                 std::printf("[kuon:dma] ch%u chcr %08x madr %08x qwc %u tadr %08x\n", channel, c.chcr, c.madr, c.qwc, c.tadr);
             std::vector<uint32_t> words;
             unsigned tags = 0;
-            const bool threaded = g_drawThreadOn && !g_limit && !std::getenv("KUON_TRACE_TADR");
+            const bool threaded = g_drawThreads && !g_limit && !std::getenv("KUON_TRACE_TADR");
             if (threaded)
-                words = drawThread().buffer();
+                words = drawThread().buffers.take();
             static const uint32_t traceTadr = [] { const char *e = std::getenv("KUON_TRACE_TADR"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0u; }();
             // KUON_TRACE_TADR=<address>: the first chain from that tag, its tags and VIF codes printed (study).
             if (chain && traceTadr && c.tadr == traceTadr)
@@ -323,7 +460,7 @@ namespace kuon
                 return;
             if (threaded)
             {
-                drawThread().push(channel, std::move(words));
+                drawThread().vif.push({channel, kuon::moviePlaying(), g_trail, std::move(words)});
                 return;
             }
             g_vifTrace = g_tagTrace;
@@ -347,9 +484,40 @@ namespace kuon
 
     void setTrail(uint8_t part) { g_trail = part; }
 
+    uint8_t *gsRoom()
+    {
+        alignas(16) static uint8_t s_packet[kPacketRoom];
+        if (g_drawThreads != 2 || !drawThread().filling)
+            return s_packet;
+        if (drawThread().chunk.used + kPacketRoom > Chunk::kBytes)
+            drawThread().more();
+        return drawThread().chunk.bytes.get() + drawThread().chunk.used;
+    }
+
+    void gsSend(size_t size)
+    {
+        uint8_t *const packet = gsRoom(); // (the same room: nothing was sent since)
+        if (g_drawThreads != 2 || !drawThread().filling)
+        {
+            gs::packets(packet, size, gs::Path::Vu1);
+            return;
+        }
+        Chunk &c = drawThread().chunk;
+        c.ops.push_back({packet, static_cast<uint32_t>(size), gs::Path::Vu1});
+        c.used += size;
+    }
+
+    void gsMark(uint16_t object)
+    {
+        if (g_drawThreads == 2 && drawThread().filling)
+            drawThread().chunk.ops.push_back({nullptr, object, gs::Path::Direct});
+        else
+            gs::setHidden(object);
+    }
+
     void drainDrawing()
     {
-        if (g_drawThreadOn)
+        if (g_drawThreads)
             drawThread().drain();
     }
 

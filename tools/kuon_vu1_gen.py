@@ -395,7 +395,45 @@ def stalls(pairs, preds):
     return wait
 
 
-def emit_program(name, mem, labels, lines):
+def fast_program(name, mem):
+    """The program's fast form: only where the game starts it is an entry (its first pair, and where it stopped at an E
+    bit; a start elsewhere goes to the form above, `any`), so the registers can be locals (kuon_vu1_regs.h) instead of
+    the context's memory. The pairs, their waits and their flags are the same."""
+    ends = {idx * 8 + 16 for idx, (lo, up) in mem.items() if up >> 30 & 1}
+    starts = sorted(pc for pc in ends | {min(mem) * 8} if pc // 8 in mem)
+    body = []
+    emit_program(name, mem, {}, body, starts)
+    first = next(k for k, line in enumerate(body) if line.startswith("        switch (pc)"))
+    last = body.index("    finish:")
+    text = "\n".join(body[first:last])
+    text = re.sub(r"uint32_t clipNext; \{ const uint32_t w = vf\[(\d+)\]\.u\[3\].*?vf\[(\d+)\]\.u\[k\].*?clipNext = .*? \}$",
+                  r"const uint32_t clipNext = clip(clipFlags, vf\2, vf\1);", text, flags=re.M)
+    text = re.sub(r"for \(int k = 0; k < 4; \+\+k\) if \(fieldOn\((\d+), k\)\) l\.u\[k\] = (.*);$", r"setFields(l, \2, \1);",
+                  text, flags=re.M)
+    text = re.sub(r"\bvf\[(\d+)\]\.u\[(\d)\]", r"lane<\2>(vf\1)", text)
+    text = re.sub(r"\b(efu(?:Sadd|Rsadd|Leng|Rleng|Sum|AtanXy|AtanXz))\(vf\[(\d+)\]\)", r"\1(plain(vf\2))", text)
+    text = re.sub(r"\bv([fi])\[(\d+)\]", r"v\1\2", text)
+    text = re.sub(r"\b(vu1Lq|vu1Sq|vu1Ilw|vu1Isw)\(io, ", r"\1(mem, ", text)
+    text = text.replace("ctx->vu0_clip_flags", "clipFlags").replace("ctx->vu0_i_bits", "iBits")
+    if re.search(r"\bv[fi]\[|\.u\[|fieldOn", text):
+        raise ValueError(f"{name}: a register the fast form does not know")
+    used = {kind: sorted({int(n) for n in re.findall(rf"\bv{kind}(\d+)\b", text)}) for kind in "fi"}
+    head = [line.replace("uint32_t cycle = 0, branchTo", "int32_t cycle = 0; uint32_t branchTo")
+            .replace("qPending = 0, qReadyAt = 0;", "qPending = 0; int32_t qReadyAt = 0;")
+            .replace("pPending = 0, pReadyAt = 0;", "pPending = 0; int32_t pReadyAt = 0;")
+            for line in body[:first] if not re.search(r"\*vf = |&acc = |\*vi = ", line)]
+    out = head + ["        uint8_t *const mem = io.mem;", "        Vec acc = load(ctx->vu0_acc);",
+                  "        uint32_t clipFlags = ctx->vu0_clip_flags, iBits = ctx->vu0_i_bits;"]
+    out += [f"        Vec vf{n} = load(ctx->vu0_vf[{n}]);" for n in used["f"]]
+    out += [f"        uint32_t vi{n} = ctx->vi[{n}];" for n in used["i"]]
+    out += text.split("\n") + body[last:last + 1]
+    out += [f"        store(ctx->vu0_vf[{n}], vf{n});" for n in used["f"] if n and re.search(rf"\bvf{n} = ", text)]
+    out += [f"        ctx->vi[{n}] = vi{n};" for n in used["i"] if n and re.search(rf"\bvi{n} = ", text)]
+    out += ["        store(ctx->vu0_acc, acc);", "        ctx->vu0_clip_flags = clipFlags;", "        ctx->vu0_i_bits = iBits;"]
+    return out + body[last + 1:]
+
+
+def emit_program(name, mem, labels, lines, starts=None):
     """One program as straight-line C++: a label per pair, jumps only at branches (after their delay slot), Q's and P's
     latencies checked where they are read. The arithmetic is flag-free (kuon_vu1.h, fast_*) wherever no flag read sees
     it."""
@@ -403,6 +441,7 @@ def emit_program(name, mem, labels, lines):
     # Every pair: MSCAL targets are the game's own (0x10, 0x20, ...: a jump table at each image's start, mostly).
     entries = sorted({idx * 8 for idx in mem})
     pairs = translate(mem, entries)
+    reached = translate(mem, starts) if starts else pairs  # (the waits and the flags of the whole image, whatever is written out)
     uses_mac = any(p.reads_mac for p in pairs.values())
     uses_p = any(getattr(p, "reads_p", False) or getattr(p, "p_issue", None) or getattr(p, "waitp", False)
                  for p in pairs.values())
@@ -472,17 +511,18 @@ def emit_program(name, mem, labels, lines):
         lines += ["        uint32_t macPipe[4] = {ctx->vu0_mac, ctx->vu0_mac, ctx->vu0_mac, ctx->vu0_mac};",
                   "        uint32_t statusPipe[4] = {ctx->vu0_status, ctx->vu0_status, ctx->vu0_status, ctx->vu0_status};"]
     lines += ["        switch (pc)", "        {"]
-    for e in entries:
+    for e in starts or entries:
         if e in pairs:
             lines.append(f"        case 0x{e:x}u: goto L_{e:x};")
-    lines += ["        default: io.fault = pc; return pc;", "        }"]
+    lines += [f"        default: return any::kuon_vu1_{name}(ctx, io, pc);" if starts else "        default: io.fault = pc; return pc;",
+              "        }"]
     if dynamic:
         lines += ["    dispatch:", "        switch (branchTo)", "        {"]
-        for pc in sorted(pairs):
+        for pc in sorted(pairs) if not starts else sorted(set(returns) & set(reached)):
             lines.append(f"        case 0x{pc:x}u: goto L_{pc:x};")
         lines += ["        default: io.fault = branchTo; next = branchTo; goto finish;", "        }"]
     commit_in_upper = lambda c: c.startswith("acc") or "= u;" in c or c.startswith("ctx->vu0_clip_flags")
-    order = sorted(pairs)
+    order = sorted(reached)
     for k, pc in enumerate(order):
         p = pairs[pc]
         lines.append(f"    L_{pc:x}:")
@@ -512,6 +552,8 @@ def emit_program(name, mem, labels, lines):
             lines.append("        {")
             for b in p.ubody:
                 if pc not in exact:
+                    if starts:
+                        b = re.sub(r"\b(opmula|opmsub)\(", r"fast_\1(", b)
                     b = convert.sub(lambda m: f"fast_{m.group(1)}(", fast.sub(lambda m: f"fast_{m.group(1)}(", b))
                 lines.append("            " + b)
             for c in p.commit:
@@ -547,7 +589,7 @@ def emit_program(name, mem, labels, lines):
         if pc in finals:
             lines.append(f"        next = 0x{pc + 8:x}u; goto finish;")
         elif k + 1 >= len(order) or order[k + 1] != pc + 8:
-            if pc + 8 in pairs:
+            if pc + 8 in reached:
                 lines.append(f"        goto L_{pc + 8:x};")
             else:
                 lines.append(f"        io.fault = 0x{pc + 8:x}u; next = 0x{pc + 8:x}u; goto finish;")
@@ -569,14 +611,17 @@ def main():
     word, labels = elf(sys.argv[1])
     lines = [
         "// Generated by tools/kuon_vu1_gen.py from SLUS_210.07 (the player's disc): do not edit, never commit.",
-        '#include "kuon_vu1.h"',
+        '#include "kuon_vu1_regs.h"',
         '#include "bozo/ops_vu0.h"',
         "",
         "namespace kuon::vu1",
         "{",
+        "    namespace any",
+        "    {",
         "    using namespace bozo::vu0;",
         "",
     ]
+    fast_lines = ["    namespace regs", "    {"]
     table, used, refused = [], {}, []
     for name, mem, entries in images(word, labels):
         if name in used:
@@ -591,11 +636,13 @@ def main():
             refused.append(f"{name}: {e}")
             continue
         lines += body
+        fast_lines += fast_program(name, mem)
         words = ", ".join(f"0x{w:08x}u" for k in range(min(mem), max(mem) + 1) for w in mem.get(k, (0, 0)))
         lines.append(f"    static const uint32_t words_{name}[] = {{{words}}};")
-        table.append(f"        {{{min(mem)}u, {max(mem) + 1}u, 0x{program_hash(mem):016x}ull, \"{name}\", kuon_vu1_{name}, words_{name}}},")
+        table.append(f"        {{{min(mem)}u, {max(mem) + 1}u, 0x{program_hash(mem):016x}ull, \"{name}\", regs::kuon_vu1_{name}, any::kuon_vu1_{name}, any::words_{name}}},")
     for r in refused:
         print(f"kuon_vu1_gen: not translated: {r}", file=sys.stderr)
+    lines += ["    } // namespace any", ""] + fast_lines + ["    } // namespace regs", ""]
     lines += ["    const Program kPrograms[] = {"] + table + ["    };",
               "    const size_t kProgramCount = sizeof(kPrograms) / sizeof(kPrograms[0]);", "}", ""]
     open(sys.argv[2], "w", newline="\n").write("\n".join(lines))

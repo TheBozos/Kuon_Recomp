@@ -133,13 +133,16 @@ add_custom_command(OUTPUT ${kuon_vu1_cpp}
 add_library(kuon_vu1_code OBJECT ${kuon_vu1_cpp})
 target_link_libraries(kuon_vu1_code PRIVATE bozo_runtime_headers)
 target_include_directories(kuon_vu1_code PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
-target_compile_options(kuon_vu1_code PRIVATE -O2 -march=x86-64-v2 -w -ffp-contract=off)
+target_compile_options(kuon_vu1_code PRIVATE -O2 -march=x86-64-v3 -w -ffp-contract=off)
 
+# (The drawing threads' hot parts: the same instructions as the programs, the same results as without them.)
+set_source_files_properties(${CMAKE_SOURCE_DIR}/runtime/kuon_vu1.cpp ${CMAKE_SOURCE_DIR}/runtime/kuon_gs.cpp
+  PROPERTIES COMPILE_OPTIONS "-march=x86-64-v3;-ffp-contract=off")
 set(kuon_runtime_sources ${kuon_port_sources} $<TARGET_OBJECTS:kuon_audio_code> $<TARGET_OBJECTS:kuon_vu1_code>)
 set(kuon_defs KUON_DEFAULT_ELF="${kuon_image}" KUON_DEFAULT_ISO="${KUON_ISO}" KUON_SYMBOL_MAP="${kuon_symbols}")
 
 add_executable(kuon-headless ${kuon_runtime_sources})
-target_link_libraries(kuon-headless PRIVATE kuon_game bozo_host $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(kuon-headless PRIVATE kuon_game bozo_host bozo_profiler $<$<PLATFORM_ID:Windows>:winmm>)
 target_include_directories(kuon-headless PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${kuon_audio_gen})
 add_dependencies(kuon-headless kuon_native_audio)
 target_compile_definitions(kuon-headless PRIVATE ${kuon_defs})

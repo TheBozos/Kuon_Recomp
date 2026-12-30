@@ -348,7 +348,24 @@ namespace kuon::gs
             uint32_t rgba;
             float fog;
         };
-        std::vector<GsVertex> g_queue;
+        // The primitive's vertices so far (three at most).
+        struct VertexQueue
+        {
+            GsVertex v[3];
+            uint32_t n = 0;
+            void clear() { n = 0; }
+        } g_queue;
+
+        // Whether what the last primitive was drawn with still holds: no register it depends on, texture or target has changed
+        // since (change, writeRegister's TRXDIR, image data, setTrail, a frame's begin). The next one of its kind then goes
+        // straight into its batch (emit).
+        bool g_same = false;
+        uint64_t g_sameAttrs = 0;
+        void change(uint64_t &reg, uint64_t d)
+        {
+            if (reg != d)
+                reg = d, g_same = false;
+        }
 
         // The batch being built: one material and texture, its triangles' vertices.
         struct Batch
@@ -361,6 +378,7 @@ namespace kuon::gs
             float scaleX = 1.0f, scaleY = 1.0f; // a target's pixels over the screen (the renderer maps it onto its image)
             Path path = Path::Direct; // whose packets drew it
             float uvWidth = 0.0f, uvHeight = 0.0f; // a sampled image's size in texels (0: the screen's)
+            float uScale = 1.0f, vScale = 1.0f; // 1 / the texture's size (powers of two: exact)
             std::vector<Vertex> vertices;
         } g_batch;
         constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -388,6 +406,8 @@ namespace kuon::gs
         std::array<std::atomic<bool>, 1024> g_hiddenShown{};
         Path g_path = Path::Direct; // the packets being read (packets)
 
+        std::vector<std::vector<Vertex>> g_spareVertices; // emptied ones, kept for the next batches
+
         void flush()
         {
             if (!g_batch.vertices.empty() && g_inFrame)
@@ -404,6 +424,11 @@ namespace kuon::gs
                 ++g_counts.batches;
             }
             g_batch.vertices.clear();
+            if (!g_batch.vertices.capacity() && !g_spareVertices.empty())
+            {
+                g_batch.vertices = std::move(g_spareVertices.back());
+                g_spareVertices.pop_back();
+            }
         }
 
         // What the game's cameras leave out of a room is of two kinds: the scenery outside the 4:3 picture, which a wider one
@@ -484,10 +509,53 @@ namespace kuon::gs
             std::erase_if(draws, [&](const PendingDraw &d) { return d.hidden && left_out(d.hidden); });
         }
 
+        // KUON_DRAW_HASH=1: each frame's draws as one number (vertices, materials, clips, texels), to compare two builds or
+        // KUON_DRAW_THREAD's ways: the same numbers are the same frames.
+        void hashDraws()
+        {
+            static const bool on = std::getenv("KUON_DRAW_HASH") != nullptr;
+            if (!on)
+                return;
+            uint64_t h = 0xCBF29CE484222325ull;
+            const auto mix = [&h](const void *p, size_t size) {
+                const uint8_t *b = static_cast<const uint8_t *>(p);
+                for (; size >= 8; b += 8, size -= 8)
+                {
+                    uint64_t v;
+                    std::memcpy(&v, b, 8);
+                    h = (h ^ v) * 0xFF51AFD7ED558CCDull;
+                    h ^= h >> 31;
+                }
+                for (; size; --size)
+                    h = (h ^ *b++) * 0x100000001B3ull;
+            };
+            const auto each = [&](const auto &...v) { (mix(&v, sizeof(v)), ...); };
+            size_t vertices = 0;
+            for (const PendingDraw &d : g_pending)
+            {
+                const Material &m = d.material;
+                each(m.targetWidth, m.targetHeight, m.tex0, m.texa, m.textured, m.blend, m.alphaRef, m.alphaTest, m.destinationAlpha,
+                     m.frameAlpha, m.depthTest, m.depthWrite, m.clampU, m.clampV, m.uvBounds, m.fog, m.sampleTarget, m.fromFrame,
+                     m.target, m.source, m.frameAverage, m.frameDepth, m.nearest, m.lines, m.fogColour, m.textureFunction,
+                     m.textureAlpha, m.useQ, m.gsBlend, m.blendA, m.blendB, m.blendC, m.blendD, m.blendFix, m.colourMask,
+                     m.depthOffsetSlope, m.depthOffsetUnits, d.clip, d.clipped, d.path, d.hidden);
+                if (d.texture)
+                {
+                    each(d.texture->width, d.texture->height);
+                    mix(d.texture->rgba.data(), d.texture->rgba.size() * 4);
+                }
+                mix(d.vertices.data(), d.vertices.size() * sizeof(Vertex));
+                vertices += d.vertices.size();
+            }
+            std::printf("[kuon:hash] frame %llu: %zu draws, %zu vertices, %016llx\n", static_cast<unsigned long long>(g_frame),
+                        g_pending.size(), vertices, static_cast<unsigned long long>(h));
+        }
+
         void submit()
         {
             auto &r = bozo::render::Renderer::instance();
-            for (const PendingDraw &d : g_pending)
+            hashDraws();
+            for (PendingDraw &d : g_pending)
             {
                 if (d.clipped)
                     r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
@@ -497,6 +565,11 @@ namespace kuon::gs
                     r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
                 else
                     r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()));
+                if (g_spareVertices.size() < 1024 && d.vertices.capacity() <= 4096)
+                {
+                    d.vertices.clear();
+                    g_spareVertices.push_back(std::move(d.vertices));
+                }
             }
             g_pending.clear();
         }
@@ -1121,7 +1194,7 @@ namespace kuon::gs
             return m;
         }
 
-        void addVertex(const GsVertex &g, const Texture *t)
+        inline void addVertex(const GsVertex &g)
         {
             Vertex v;
             v.x = g.x * g_batch.scaleX;
@@ -1134,8 +1207,8 @@ namespace kuon::gs
             }
             else
             {
-                v.u = t ? g.u / float(t->width) : g.u;
-                v.v = t ? g.v / float(t->height) : g.v;
+                v.u = g.u * g_batch.uScale;
+                v.v = g.v * g_batch.vScale;
             }
             v.rgba = g_batch.fixAlpha >= 0 ? (g.rgba & 0x00FFFFFFu) | (uint32_t(g_batch.fixAlpha) << 24) : g.rgba;
             v.fog = g.fog;
@@ -1244,8 +1317,55 @@ namespace kuon::gs
             return fbw <= 32 && (psm == 0x00 || psm == 0x01 || psm == 0x02 || psm == 0x0a);
         }
 
+        // The primitive's vertices into the batch, as the renderer's triangles or lines.
+        inline void add(const GsVertex *v, uint32_t type, uint64_t attrs)
+        {
+            switch (type)
+            {
+            case 1: case 2: // a line: its two ends
+                addVertex(v[0]);
+                addVertex(v[1]);
+                break;
+            case 6: // a sprite: two corners, the second's colour (the GS's flat shading)
+            {
+                GsVertex a = v[0], b = v[1];
+                a.rgba = b.rgba;
+                // A sprite sampling a frame or a target's image: the GS reads a pixel's texel at its top left corner,
+                // the renderer at its centre, half a pixel on. Moved back by that half pixel (in texels), each pixel
+                // reads what the GS's does: the demo's blur, copied in two halves of 224 lines, read the unwritten
+                // line under its upper half (a dark line across the middle), and its copies drifted a line a frame.
+                if (g_batch.material.fromFrame && b.x != a.x && b.y != a.y)
+                {
+                    const float du = 0.5f * (b.u - a.u) / (b.x - a.x), dv = 0.5f * (b.v - a.v) / (b.y - a.y);
+                    a.u -= du, b.u -= du;
+                    a.v -= dv, b.v -= dv;
+                }
+                GsVertex ab{b.x, a.y, b.z, b.u, a.v, b.q, b.rgba, b.fog}, ba{a.x, b.y, b.z, a.u, b.v, b.q, b.rgba, b.fog};
+                a.z = b.z;
+                addVertex(a); addVertex(ab); addVertex(ba);
+                addVertex(ab); addVertex(b); addVertex(ba);
+                break;
+            }
+            default: // triangles
+            {
+                GsVertex a = v[0], b = v[1], d = v[2];
+                if (!((attrs >> 3) & 1)) // flat shading: the last vertex's colour
+                    a.rgba = b.rgba = d.rgba;
+                addVertex(a); addVertex(b); addVertex(d);
+                break;
+            }
+            }
+        }
+
         void emit(const GsVertex *v, uint32_t type, uint64_t attrs)
         {
+            if (g_same && attrs == g_sameAttrs)
+            {
+                ++g_counts.prims;
+                add(v, type, attrs);
+                return;
+            }
+            g_same = false;
             const Context &c = g_s.ctx[(attrs >> 9) & 1];
             const uint32_t fbp = static_cast<uint32_t>(c.frame & 0x1FF) * 32;
             // KUON_TRACE_PRIMS=<frame>: that frame's primitives, one line each (study).
@@ -1462,46 +1582,16 @@ namespace kuon::gs
                 g_batch.clip[1] *= g_batch.scaleY;
                 g_batch.clip[3] *= g_batch.scaleY;
                 g_batch.texture = tex;
+                g_batch.uScale = tex ? 1.0f / float(tex->width) : 1.0f;
+                g_batch.vScale = tex ? 1.0f / float(tex->height) : 1.0f;
                 g_batch.key = key;
             }
-            const Texture *t = tex.get();
             if (g_onceRun)
                 g_onceVertices += type == 6 ? 6 : 3;
-            switch (type)
-            {
-            case 1: case 2: // a line: its two ends
-                addVertex(v[0], t);
-                addVertex(v[1], t);
-                break;
-            case 6: // a sprite: two corners, the second's colour (the GS's flat shading)
-            {
-                GsVertex a = v[0], b = v[1];
-                a.rgba = b.rgba;
-                // A sprite sampling a frame or a target's image: the GS reads a pixel's texel at its top left corner,
-                // the renderer at its centre, half a pixel on. Moved back by that half pixel (in texels), each pixel
-                // reads what the GS's does: the demo's blur, copied in two halves of 224 lines, read the unwritten
-                // line under its upper half (a dark line across the middle), and its copies drifted a line a frame.
-                if (g_batch.material.fromFrame && b.x != a.x && b.y != a.y)
-                {
-                    const float du = 0.5f * (b.u - a.u) / (b.x - a.x), dv = 0.5f * (b.v - a.v) / (b.y - a.y);
-                    a.u -= du, b.u -= du;
-                    a.v -= dv, b.v -= dv;
-                }
-                GsVertex ab{b.x, a.y, b.z, b.u, a.v, b.q, b.rgba, b.fog}, ba{a.x, b.y, b.z, a.u, b.v, b.q, b.rgba, b.fog};
-                a.z = b.z;
-                addVertex(a, t); addVertex(ab, t); addVertex(ba, t);
-                addVertex(ab, t); addVertex(b, t); addVertex(ba, t);
-                break;
-            }
-            default: // triangles
-            {
-                GsVertex a = v[0], b = v[1], d = v[2];
-                if (!((attrs >> 3) & 1)) // flat shading: the last vertex's colour
-                    a.rgba = b.rgba = d.rgba;
-                addVertex(a, t); addVertex(b, t); addVertex(d, t);
-                break;
-            }
-            }
+            add(v, type, attrs);
+            // (A target's draws count, and the tests above may let one through that the next would not be: each looked at.)
+            g_same = !toImage && !fromImage && !g_onceRun && !tracePrims && !traceTex && !traceTargets();
+            g_sameAttrs = attrs;
         }
 
         // A vertex: X and Y in 12.4 primitive coordinates, Z, F (0-255).
@@ -1509,7 +1599,7 @@ namespace kuon::gs
         {
             const uint64_t attrs = (g_s.prmodecont & 1) ? g_s.prim : (g_s.prmode & ~7ull) | (g_s.prim & 7);
             const Context &c = g_s.ctx[(attrs >> 9) & 1];
-            GsVertex v;
+            GsVertex &v = g_queue.v[g_queue.n];
             v.x = (float(x16) - float(c.xyoffset & 0xFFFF)) / 16.0f;
             // The game moves its Y offset half a line every other frame (an interlaced field's place on the TV: 1936.0, then
             // 1936.5); drawn progressively and scaled to the window, that half line bobs the whole picture up and down at
@@ -1523,7 +1613,8 @@ namespace kuon::gs
                 const uint32_t zmax = psmz == 0 ? 0xFFFFFF00u : psmz == 1 ? 0xFFFFFFu : 0xFFFFu;
                 v.z = float(z > zmax ? zmax : z);
             }
-            v.fog = float(fog) / 255.0f;
+            static const std::array<float, 256> fogs = [] { std::array<float, 256> f; for (int i = 0; i < 256; ++i) f[i] = float(i) / 255.0f; return f; }();
+            v.fog = fogs[fog & 0xFF];
             v.rgba = static_cast<uint32_t>(g_s.rgbaq);
             v.q = g_s.q;
             if ((attrs >> 8) & 1) // FST: UV in texels (10.4)
@@ -1543,18 +1634,18 @@ namespace kuon::gs
                 v.v = t / q * float(th);
             }
             const uint32_t type = attrs & 7;
-            static const uint32_t need[8] = {1, 2, 2, 3, 3, 3, 2, 1};
-            g_queue.push_back(v);
-            if (g_queue.size() < need[type])
+            static constexpr uint8_t need[8] = {1, 2, 2, 3, 3, 3, 2, 1};
+            GsVertex *const e = g_queue.v;
+            if (++g_queue.n < need[type])
                 return;
             if (draw)
-                emit(g_queue.data() + g_queue.size() - need[type], type, attrs);
+                emit(e, type, attrs);
             switch (type)
             {
-            case 2: g_queue.erase(g_queue.begin()); break;                     // line strip: keep the last
-            case 4: g_queue.erase(g_queue.begin()); break;                     // triangle strip: keep two
-            case 5: g_queue.erase(g_queue.begin() + 1); break;                 // fan: keep the first and the last
-            default: g_queue.clear(); break;
+            case 2: e[0] = e[1]; g_queue.n = 1; break;              // line strip: keep the last
+            case 4: e[0] = e[1]; e[1] = e[2]; g_queue.n = 2; break; // triangle strip: keep two
+            case 5: e[1] = e[2]; g_queue.n = 2; break;              // fan: keep the first and the last
+            default: g_queue.n = 0; break;
             }
         }
 
@@ -1870,34 +1961,35 @@ namespace kuon::gs
             case 0x05: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32), 255, true); break;
             case 0x0c: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32) & 0xFFFFFF, static_cast<uint32_t>(d >> 56), false); break;
             case 0x0d: vertexKick(d & 0xFFFF, (d >> 16) & 0xFFFF, static_cast<uint32_t>(d >> 32), 255, false); break;
-            case 0x06: g_s.ctx[0].tex0 = d; break;
-            case 0x07: g_s.ctx[1].tex0 = d; break;
-            case 0x08: g_s.ctx[0].clamp = d; break;
-            case 0x09: g_s.ctx[1].clamp = d; break;
-            case 0x14: g_s.ctx[0].tex1 = d; break;
-            case 0x15: g_s.ctx[1].tex1 = d; break;
-            case 0x18: g_s.ctx[0].xyoffset = d; noteOffset(d); break;
-            case 0x19: g_s.ctx[1].xyoffset = d; break;
-            case 0x1a: g_s.prmodecont = d; break;
-            case 0x1b: g_s.prmode = d; break;
-            case 0x3b: g_s.texa = d; break;
-            case 0x3d: g_s.fogcol = d; break;
-            case 0x40: g_s.ctx[0].scissor = d; break;
-            case 0x41: g_s.ctx[1].scissor = d; break;
-            case 0x42: g_s.ctx[0].alpha = d; break;
-            case 0x43: g_s.ctx[1].alpha = d; break;
-            case 0x47: g_s.ctx[0].test = d; break;
-            case 0x48: g_s.ctx[1].test = d; break;
-            case 0x4a: g_s.ctx[0].fba = d; break;
-            case 0x4b: g_s.ctx[1].fba = d; break;
-            case 0x4c: g_s.ctx[0].frame = d; break;
-            case 0x4d: g_s.ctx[1].frame = d; break;
-            case 0x4e: g_s.ctx[0].zbuf = d; break;
-            case 0x4f: g_s.ctx[1].zbuf = d; break;
+            case 0x06: change(g_s.ctx[0].tex0, d); break;
+            case 0x07: change(g_s.ctx[1].tex0, d); break;
+            case 0x08: change(g_s.ctx[0].clamp, d); break;
+            case 0x09: change(g_s.ctx[1].clamp, d); break;
+            case 0x14: change(g_s.ctx[0].tex1, d); break;
+            case 0x15: change(g_s.ctx[1].tex1, d); break;
+            case 0x18: change(g_s.ctx[0].xyoffset, d); noteOffset(d); break;
+            case 0x19: change(g_s.ctx[1].xyoffset, d); break;
+            case 0x1a: change(g_s.prmodecont, d); break;
+            case 0x1b: change(g_s.prmode, d); break;
+            case 0x3b: change(g_s.texa, d); break;
+            case 0x3d: change(g_s.fogcol, d); break;
+            case 0x40: change(g_s.ctx[0].scissor, d); break;
+            case 0x41: change(g_s.ctx[1].scissor, d); break;
+            case 0x42: change(g_s.ctx[0].alpha, d); break;
+            case 0x43: change(g_s.ctx[1].alpha, d); break;
+            case 0x47: change(g_s.ctx[0].test, d); break;
+            case 0x48: change(g_s.ctx[1].test, d); break;
+            case 0x4a: change(g_s.ctx[0].fba, d); break;
+            case 0x4b: change(g_s.ctx[1].fba, d); break;
+            case 0x4c: change(g_s.ctx[0].frame, d); break;
+            case 0x4d: change(g_s.ctx[1].frame, d); break;
+            case 0x4e: change(g_s.ctx[0].zbuf, d); break;
+            case 0x4f: change(g_s.ctx[1].zbuf, d); break;
             case 0x50: g_s.bitbltbuf = d; break;
             case 0x51: g_s.trxpos = d; break;
             case 0x52: g_s.trxreg = d; break;
             case 0x53:
+                g_same = false;
                 if (traceTargets() && (d & 3) != 0)
                     std::printf("[kuon:target] frame %llu: TRXDIR %llu BITBLTBUF %llx TRXPOS %llx TRXREG %llx%c",
                                 static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(d & 3),
@@ -2004,6 +2096,7 @@ namespace kuon::gs
         g_onceRun = false;
         g_drawnScreens.clear();
         ++g_frame;
+        g_same = false;
         g_batch.key = ~0ull;
         g_batch.texture.reset();
         g_batch.vertices.clear();
@@ -2012,7 +2105,8 @@ namespace kuon::gs
 
     void packets(const uint8_t *data, size_t size, Path path)
     {
-        g_path = path;
+        if (path != g_path)
+            g_path = path, g_same = false;
         if (!g_inFrame)
             beginFrame();
         const size_t n = size / 16;
@@ -2024,6 +2118,7 @@ namespace kuon::gs
             const size_t count = std::min<size_t>(g_imageLeft, n - q);
             if (!count)
                 return;
+            g_same = false;
             if (!imageFast(data + q * 16, count))
                 for (size_t i = 0; i < count; ++i)
                     imageQuadword(data + (q + i) * 16);
@@ -2214,6 +2309,7 @@ namespace kuon::gs
             g_pending.clear();
             g_queue.clear();
             g_s = kept;
+            g_same = false;
             g_lastFbp = last;
         }
         else
@@ -2266,6 +2362,7 @@ namespace kuon::gs
         if (part == g_trail)
             return;
         flush();
+        g_same = false;
         g_trail = part;
     }
     bool hiddenShown(uint16_t object)
@@ -2314,6 +2411,7 @@ namespace kuon::gs
         g_pageGeneration.fill(0);
         g_generation = 1;
         g_s = {};
+        g_same = false;
         g_image = {};
         g_imageLeft = 0;
         g_screenWidth = 640.0f;
@@ -2357,6 +2455,7 @@ namespace kuon::gs
         if (a.loading())
         {
             // Saved between frames: nothing queued. The textures decoded from the old memory are dropped.
+            g_same = false;
             g_textures.clear();
             g_transfers.clear();
             g_queue.clear();

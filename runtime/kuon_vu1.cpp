@@ -6,7 +6,9 @@
 // to the GS reader. A call may begin in one image and go on in another (MotoGP 4's jump table at micro address 0).
 // Eight images are resident, sent at boot and after a movie; the others come with the models they draw.
 #include "kuon_vu1.h"
-#include "kuon_gs.h"
+#include "kuon_port.h"
+
+#include <smmintrin.h>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -102,9 +105,8 @@ namespace kuon::vu1
         void kick(Vu1Io &io, uint32_t qword)
         {
             ++g_kicks;
-            static std::vector<uint8_t> packet;
-            packet.clear();
-            uint32_t at = qword & 0x3ffu;
+            uint8_t *const packet = kuon::gsRoom(); // (kPacketRoom bytes: the whole of VU1's memory)
+            uint32_t size = 0, at = qword & 0x3ffu;  // in qwords
             for (int packets = 0; packets < 64; ++packets)
             {
                 uint64_t tag[2];
@@ -115,7 +117,7 @@ namespace kuon::vu1
                     nreg = 16;
                 const uint32_t qwords = 1u + (flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop);
                 // More than the whole of VU1's memory: no packet but what lay there (the GIF would take it round and round).
-                if (qwords > 1024u || packet.size() / 16u + qwords > 1024u)
+                if (qwords > 1024u || size + qwords > 1024u)
                 {
                     static const bool trace = std::getenv("KUON_TRACE_VU1") != nullptr;
                     if (trace)
@@ -123,15 +125,57 @@ namespace kuon::vu1
                                     qwords, at, qword & 0x3ffu, static_cast<unsigned long long>(tag[0]), g_vu.top, g_mark);
                     return;
                 }
-                for (uint32_t k = 0; k < qwords; ++k)
-                {
-                    packet.insert(packet.end(), io.mem + at * 16u, io.mem + at * 16u + 16u);
-                    at = (at + 1) & 0x3ffu;
-                }
+                const uint32_t first = std::min(qwords, 0x400u - at); // (the memory's end: on from its start)
+                std::memcpy(packet + size * 16u, io.mem + at * 16u, first * 16u);
+                std::memcpy(packet + (size + first) * 16u, io.mem, (qwords - first) * 16u);
+                size += qwords;
+                at = (at + qwords) & 0x3ffu;
                 if ((tag[0] >> 15) & 1) // EOP
                     break;
             }
-            kuon::gs::packets(packet.data(), packet.size(), kuon::gs::Path::Vu1);
+            kuon::gsSend(size * 16u);
+        }
+
+        // KUON_VU1_CHECK=1: each program run in both its forms (Program::any on copies), what they leave compared: VU1's
+        // memory, the registers, Q, P, the packets kicked and where each went on. A difference is printed.
+        uint32_t runBoth(const Program &p, Vu1Io &io, uint32_t from)
+        {
+            static uint64_t runs = 0, differ = 0;
+            static std::vector<uint32_t> kicks[2];
+            static int side = 0;
+            static decltype(io.kick) real = nullptr;
+            static std::array<uint8_t, 16384> mem;
+            R5900Context ctx = g_ctx;
+            Vu1Io other = io;
+            mem = g_vu.mem;
+            other.mem = mem.data();
+            real = io.kick;
+            kicks[0].clear();
+            kicks[1].clear();
+            io.kick = other.kick = [](Vu1Io &i, uint32_t qword) { kicks[side].push_back(qword); if (side) real(i, qword); };
+            side = 0;
+            const uint32_t a = p.any(&ctx, other, from);
+            side = 1;
+            const uint32_t b = p.run(&g_ctx, io, from);
+            io.kick = real;
+            std::string what;
+            if (a != b || other.fault != io.fault) what += " end";
+            if (kicks[0] != kicks[1]) what += " kicks";
+            if (other.cycles != io.cycles) what += " cycles";
+            if (mem != g_vu.mem) what += " memory";
+            for (int k = 0; k < 32; ++k)
+                if (std::memcmp(&ctx.vu0_vf[k], &g_ctx.vu0_vf[k], 16)) what += " vf" + std::to_string(k);
+            for (int k = 0; k < 16; ++k)
+                if (ctx.vi[k] != g_ctx.vi[k]) what += " vi" + std::to_string(k);
+            if (std::memcmp(&ctx.vu0_acc, &g_ctx.vu0_acc, 16)) what += " acc";
+            if (ctx.vu0_q_bits != g_ctx.vu0_q_bits) what += " q";
+            if (ctx.vu0_p_bits != g_ctx.vu0_p_bits) what += " p";
+            if (ctx.vu0_clip_flags != g_ctx.vu0_clip_flags) what += " clip";
+            if (!what.empty() && ++differ <= 40)
+                std::printf("[kuon:vu1] CHECK %s from 0x%x differs:%s\n", p.name, from, what.c_str());
+            if (++runs % 100000 == 0)
+                std::printf("[kuon:vu1] CHECK %llu runs, %llu differ\n", (unsigned long long)runs, (unsigned long long)differ);
+            return b;
         }
 
         // MSCAL / MSCALF (start at imm), MSCNT (go on): TOP and ITOP latched, the double buffer flipped, the program run.
@@ -162,7 +206,8 @@ namespace kuon::vu1
                     break;
                 }
                 io.fault = ~0u;
-                g_vu.pc = p->run(&g_ctx, io, from);
+                static const bool check = [] { const char *e = std::getenv("KUON_VU1_CHECK"); return e && *e == '1'; }();
+                g_vu.pc = check ? runBoth(*p, io, from) : p->run(&g_ctx, io, from);
                 if (io.fault == ~0u)
                     break;
                 from = io.fault & 0x3fffu; // (a branch into another image, or a fall past this one's end)
@@ -215,6 +260,55 @@ namespace kuon::vu1
                     std::memcpy(g_vu.mem.data() + at * 16u, data + static_cast<size_t>(k) * 4u, run * 16u);
                     k += run;
                 }
+                return used;
+            }
+            // The models' vertices (V2-16, V3-8, V4-16, V4-8, one qword in CL): a vector at a time.
+            if ((vl == 1 || vl == 2) && vn != 0 && wl == 1 && cl >= 1 && !masked && g_vu.mode == 0 && used <= words)
+            {
+                const uint8_t *p = reinterpret_cast<const uint8_t *>(data);
+                uint8_t *const mem = g_vu.mem.data();
+                const auto each = [&](uint32_t size, auto widen)
+                {
+                    for (uint32_t k = 0, q = addr; k < n; ++k, q += cl, p += size)
+                        _mm_store_si128(reinterpret_cast<__m128i *>(mem + (q & 0x3ffu) * 16u), widen(p));
+                };
+                const auto load = [](const uint8_t *from, auto size)
+                {
+                    uint64_t v = 0;
+                    std::memcpy(&v, from, size());
+                    return _mm_cvtsi64_si128(static_cast<long long>(v));
+                };
+                const auto form = [&](auto size, auto shuffled)
+                {
+                    if (vl == 1 && usn)
+                        each(size(), [&](const uint8_t *f) { return shuffled(_mm_cvtepu16_epi32(load(f, size))); });
+                    else if (vl == 1)
+                        each(size(), [&](const uint8_t *f) { return shuffled(_mm_cvtepi16_epi32(load(f, size))); });
+                    else if (usn)
+                        each(size(), [&](const uint8_t *f) { return shuffled(_mm_cvtepu8_epi32(load(f, size))); });
+                    else
+                        each(size(), [&](const uint8_t *f) { return shuffled(_mm_cvtepi8_epi32(load(f, size))); });
+                };
+                const auto xyxy = [](__m128i v) { return _mm_shuffle_epi32(v, _MM_SHUFFLE(1, 0, 1, 0)); };
+                const auto xyzx = [](__m128i v) { return _mm_shuffle_epi32(v, _MM_SHUFFLE(0, 2, 1, 0)); };
+                const auto xyzw = [](__m128i v) { return v; };
+                const auto bytes = [&](auto shuffled)
+                {
+                    switch (fields * bitsPerField / 8u)
+                    {
+                    case 2: form(std::integral_constant<size_t, 2>{}, shuffled); break;
+                    case 3: form(std::integral_constant<size_t, 3>{}, shuffled); break;
+                    case 4: form(std::integral_constant<size_t, 4>{}, shuffled); break;
+                    case 6: form(std::integral_constant<size_t, 6>{}, shuffled); break;
+                    default: form(std::integral_constant<size_t, 8>{}, shuffled); break;
+                    }
+                };
+                if (vn == 1)
+                    bytes(xyxy);
+                else if (vn == 2)
+                    bytes(xyzx);
+                else
+                    bytes(xyzw);
                 return used;
             }
             if (vl != 3 && !masked && g_vu.mode == 0 && wl <= cl && used <= words)
@@ -329,7 +423,7 @@ namespace kuon::vu1
         case 0x03: g_vu.base = imm & 0x3ff; break;                                                        // BASE
         case 0x04: g_vu.itops = imm & 0x3ff; break;                                                       // ITOP
         case 0x05: g_vu.mode = imm & 3; break;                                                            // STMOD
-        case 0x07: kuon::gs::setHidden(static_cast<uint16_t>(g_mark = imm)); break;                        // MARK (kuon_port.cpp's)
+        case 0x07: kuon::gsMark(static_cast<uint16_t>(g_mark = imm)); break;                        // MARK (kuon_port.cpp's)
         case 0x14: case 0x15: start(true, imm); break;                                                     // MSCAL, MSCALF
         case 0x17: start(false, 0); break;                                                                 // MSCNT
         case 0x20: if (i < size) g_vu.mask = w[i]; i += 1; break;                                         // STMASK

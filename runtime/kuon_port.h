@@ -27,6 +27,11 @@ namespace kuon
     // Waits until the drawing thread has read every transfer started so far: before the frame is taken, a save state,
     // or a read of the GS's memory.
     void drainDrawing();
+    // VU1's packets on their way to the GS reader (kuon_vu1.cpp's kicks): room for one, then its bytes; and VIF1's MARK.
+    constexpr size_t kPacketRoom = 16384;
+    uint8_t *gsRoom();
+    void gsSend(size_t size);
+    void gsMark(uint16_t object);
     // The transfers started from now on are this part of the afterimage effect (kuon_gs.h, setTrail; 0: none).
     void setTrail(uint8_t part);
     // A movie's pictures are being uploaded (kept out of the texture tools).

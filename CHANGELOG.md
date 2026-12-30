@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- Slow play and broken sound on slower processors ([#1](https://github.com/TheBozos/Kuon_Recomp/issues/1)): preparing the picture takes a third of the time or less. The pictures are the same.
+
 ## [0.1.0] - 2026-12-28
 
 The first version. Built on your PC from your own copy of the North American disc (SLUS-21007).
