@@ -48,7 +48,7 @@ or listened to its sound.
 | The IOP sound and stream modules translated to C++ and running; every room's sound banks load; not listened to | 🧪 |
 | Keyboard and gamepad in a window | 🧪 |
 | One play-through from Begin to the last ending, without cheats | ⏳ |
-| Player zip and launcher: 0.1.2 released; built, updated and checked from the zip alone, the launcher's window not yet used by hand on Windows | 🧪 |
+| Player zip and launcher: 0.1.3 released; built, updated and checked from the zip alone, the launcher's window not yet used by hand on Windows | 🧪 |
 | Linux build: every room, the first stage and a save give the same game state as on Windows; run under WSL only, not on a Linux PC | 🧪 |
 
 ✅ works · 🧪 done, not tested in the game · 🔧 in progress · ⏳ not reached yet

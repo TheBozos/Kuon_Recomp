@@ -2,7 +2,7 @@
 
 All notable changes for players. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.3] - 2027-01-01
 
 ### Added
 - An AppImage for the Steam Deck and other Linux systems, `Kuon_Recomp-<version>-x86_64.AppImage`: the Linux version with the compiler and everything else the build needs inside, so nothing has to be installed. It unpacks beside itself once, then opens the launcher; with `--play` it starts the game, for Steam's Gaming Mode ([#3](https://github.com/TheBozos/Kuon_Recomp/issues/3)).
