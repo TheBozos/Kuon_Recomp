@@ -19,7 +19,11 @@ commit=$(sed -n 's/.*"engine_commit": *"\([0-9a-f]*\)".*/\1/p' "$ROOT/tools/appi
 
 mounts=()
 for ((i = 1; i < $#; i++)); do
-    if [ "${!i}" = --kit ]; then j=$((i + 1)); mounts+=(-v "${!j}:${!j}:ro"); fi
+    j=$((i + 1))
+    case "${!i}" in
+        --kit) mounts+=(-v "${!j}:${!j}:ro") ;;
+        --downloads) mkdir -p "${!j}"; mounts+=(-v "${!j}:${!j}") ;;
+    esac
 done
 docker build -q -t kuon-linux-release - < "$ROOT/scripts/linux_release.Dockerfile"
 docker run --rm --name kuon-linux-release --memory "${MEMORY:-6g}" --cpus "${CPUS:-4}" --user "$(id -u):$(id -g)" \
