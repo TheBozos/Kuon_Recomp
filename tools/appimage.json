@@ -1,0 +1,8 @@
+{
+  "name": "Kuon_Recomp",
+  "title": "Kuon",
+  "launcher": "kuon-launcher",
+  "play": "game/play_kuon.sh",
+  "icon": "source/launcher/kuon.ico",
+  "engine_commit": "a7d1aafbcd18ec60fa70a7e318a2b30c64fb3b57"
+}

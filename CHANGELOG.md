@@ -4,6 +4,14 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- An AppImage for the Steam Deck and other Linux systems, `Kuon_Recomp-<version>-x86_64.AppImage`: the Linux version with the compiler and everything else the build needs inside, so nothing has to be installed. It unpacks beside itself once, then opens the launcher; with `--play` it starts the game, for Steam's Gaming Mode ([#3](https://github.com/TheBozos/Kuon_Recomp/issues/3)).
+
+### Fixed
+- The Linux launcher did not start on systems with a glibc older than 2.43, which is most of them: it now needs 2.35 (Ubuntu 22.04 or newer).
+- On a Steam Deck, the plain Linux archive now says to use the AppImage, instead of naming packages SteamOS cannot install.
+- On Linux, preparing the game runs no more compilers at once than the free memory holds.
+
 ## [0.1.2] - 2026-12-30
 
 ### Fixed

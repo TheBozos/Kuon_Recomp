@@ -72,6 +72,8 @@ TOP = 'Kuon_Recomp_Bozo'
 # The Linux release: <NAME>-<version>-linux.tar.gz, the same top folder, the launcher built for Linux.
 LINUX_SUFFIX = '-linux.tar.gz'
 LINUX_LAUNCHER = 'kuon-launcher'
+# The newest glibc the Linux launcher may ask for: Ubuntu 22.04's. Made on a newer system it does not start on an older one.
+LINUX_GLIBC = (2, 35)
 # RecompLauncher's manifest (recomplauncher.com/sdk): at the repo's top, shipped at the zip's top.
 RECOMPLAUNCHER_JSON = 'recomplauncher.json'
 RECOMPLAUNCHER_DONE = b'"{install}/game/built_from.ini"'
@@ -883,6 +885,9 @@ class Release:
         linux = self.linux_archive()
         if linux:
             lines += linux_download_lines(os.path.basename(linux), sha256_of_file_record(linux))
+        appimage = self.appimage()
+        if appimage:
+            lines += appimage_download_lines(os.path.basename(appimage), sha256_of_file_record(appimage))
         lines += [
             '## Build information', '',
             '- Code: %s (`%s`), BozoEngine %s' % (REPO, self.commit, self.engine_version),
@@ -899,6 +904,9 @@ class Release:
         if linux:
             lines.append('- `%s`: %.1f MB, SHA-256 `%s`' % (os.path.basename(linux), os.path.getsize(linux) / 1e6,
                                                            sha256_of_file_record(linux)))
+        if appimage:
+            lines.append('- `%s`: %.1f MB, SHA-256 `%s`' % (os.path.basename(appimage), os.path.getsize(appimage) / 1e6,
+                                                           sha256_of_file_record(appimage)))
         lines += [
             '', '## Source code and licences', '',
             'The code is in the zip (`source\\`) and at the commit above: our own code and BozoEngine (the recompiler '
@@ -909,6 +917,10 @@ class Release:
             (' Their corresponding source is attached to this release as `%s-sources.zip`.' % self.name
              if sources else ' **Attach `%s-sources.zip` (make_release.py --with-sources) before publishing.**'
              % self.name) +
+            (' The AppImage redistributes conda-forge\'s GCC, binutils and other tools and libraries the same way: '
+             '`LICENSES/toolchain/PACKAGES.txt` in the folder it makes lists each package, its licence and its source\'s '
+             'address, and `%s-sources.tar` here has the GPL and LGPL ones.' % os.path.basename(appimage)
+             if appimage else '') +
             ' For three years from this release we also provide it on request (GitHub issues).',
             '',
             'Kuon belongs to its publisher and developer. An unofficial '
@@ -919,6 +931,11 @@ class Release:
     def linux_archive(self):
         """The Linux release a run with --linux left in --out (with its .sha256), else None."""
         path = os.path.join(self.out, linux_archive_name(self.version))
+        return path if os.path.isfile(path) and os.path.isfile(path + '.sha256') else None
+
+    def appimage(self):
+        """The AppImage BozoEngine's tools/appimage made of the Linux release, in --out (with its .sha256), else None."""
+        path = os.path.join(self.out, appimage_name(self.version))
         return path if os.path.isfile(path) and os.path.isfile(path + '.sha256') else None
 
     def pkg_version(self, name):
@@ -936,6 +953,11 @@ class Release:
             assets += [linux, linux + '.sha256']
         else:
             log('  WARNING: no %s: the release would have no Linux download' % linux_archive_name(self.version))
+        appimage = self.appimage()
+        if appimage:
+            assets += [p + x for p in (appimage, appimage + '-sources.tar') for x in ('', '.sha256')]
+        else:
+            log('  WARNING: no %s: the release would have none' % appimage_name(self.version))
         cmd = ['gh', 'release', 'create', 'v' + self.version, '--repo', REPO, '--draft', '--target', self.commit,
                '--title', '%s %s' % (NAME, self.version), '--notes-file', os.path.join(self.out, 'RELEASE_NOTES.md')]
         if '-' in self.version:
@@ -978,6 +1000,10 @@ class Release:
                 raise ReleaseError('%s:\n  %s' % (linux, '\n  '.join(problems[:40])))
             if not sha256_matches(linux):
                 raise ReleaseError('%s does not match its .sha256' % linux)
+        appimage = self.appimage()
+        for p in (appimage, appimage + '-sources.tar') if appimage else ():  # its licences ask for the sources
+            if not os.path.isfile(p) or not os.path.isfile(p + '.sha256') or not sha256_matches(p):
+                raise ReleaseError('%s is missing or does not match its .sha256' % p)
         self.publish()
 
     def main(self):
@@ -1213,6 +1239,22 @@ def linux_download_lines(archive, digest):
         'Saves and settings are in `~/.local/share/kuon-recomp`.', '']
 
 
+def appimage_name(version):
+    return '%s-%s-x86_64.AppImage' % (NAME, version)
+
+
+def appimage_download_lines(name, digest):
+    return [
+        '## Steam Deck, and Linux without installing packages', '',
+        '1. `%s` below: the same Linux version with the compiler and everything else the build needs inside. '
+        'Check it: `sha256sum %s` must print' % (name, name), '',
+        '   ```', '   %s' % digest, '   ```', '',
+        '2. Put it in a folder with about 10 GB free (on a Steam Deck, in Desktop Mode), make it executable (its '
+        'Properties, or `chmod +x`) and open it. It unpacks `%s/` beside itself, once, then starts the launcher: select '
+        'your disc image, **Prepare the game**, **Play**.' % TOP,
+        '3. For Gaming Mode, add the AppImage to Steam as a non-Steam game, with `--play` as its launch options.', '']
+
+
 LINUX_APT = ('sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev '
              'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev '
              'libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libgl-dev libpipewire-0.3-dev libpulse-dev '
@@ -1273,9 +1315,14 @@ def verify_zip(path, top=TOP):
     return problems
 
 
-# kit/python3 (Linux): what recomplauncher.json's prepare runs after kit/python/python.exe, the system's python3.
+# kit/python3 (Linux): what recomplauncher.json's prepare runs after kit/python/python.exe, the system's python3, or the
+# AppImage's.
 LINUX_PYTHON3 = '''#!/bin/sh
-# The system's Python 3, for recomplauncher.json's prepare (Windows: kit/python/python.exe).
+# Python 3 for recomplauncher.json's prepare (Windows: kit/python/python.exe): the AppImage's (kit/toolchain) or the system's.
+own="$(dirname "$0")/toolchain/bin/python3"
+if [ -x "$own" ]; then
+    exec "$own" "$@"
+fi
 exec python3 "$@"
 '''
 
@@ -1284,6 +1331,11 @@ LINUX_REQUIRED = (LINUX_LAUNCHER, 'README.txt', 'CHANGELOG.md', RECOMPLAUNCHER_J
                   'LICENSES/BozoEngine/LICENSE', 'LICENSES/TMB_Recomp/LICENSE', 'source/release.ini', 'kit/kit_manifest.json',
                   'source/tools/kuon_build.py', 'source/BozoEngine/CMakeLists.txt', 'kit/deps/sdl3-src/CMakeLists.txt',
                   'kit/deps/imgui-src/imgui.cpp')
+
+
+def glibc_needed(data):
+    """The newest glibc version an ELF file's symbols name, as (major, minor)."""
+    return max([tuple(int(x) for x in v.split(b'.')[:2]) for v in re.findall(rb'GLIBC_(\d+\.\d+)', data)], default=(0, 0))
 
 
 def verify_tar(path, top=TOP):
@@ -1316,6 +1368,11 @@ def verify_tar(path, top=TOP):
             head = tf.extractfile(m).read(0x8006)
             if head[:4] == b'\x7fELF' and rel != LINUX_LAUNCHER:
                 problems.append('%s: an ELF file' % n)
+            if rel == LINUX_LAUNCHER:
+                glibc = glibc_needed(tf.extractfile(m).read())
+                if glibc > LINUX_GLIBC:
+                    problems.append('%s: needs glibc %d.%d, older systems have %d.%d: make the release on Ubuntu 22.04 '
+                                    '(scripts/linux_release.sh)' % ((n,) + glibc + LINUX_GLIBC))
             if len(head) >= 0x8006 and head[0x8001:0x8006] == b'CD001':
                 problems.append('%s: an ISO9660 volume' % n)
         for need in LINUX_REQUIRED:
@@ -1494,7 +1551,8 @@ libraries/            the libraries compiled into the game and the launcher (SDL
                       kit/deps
 launcher-font-exo2/   the launcher's font, Exo 2 (SIL Open Font License 1.1)
 
-No GPL program is redistributed: the compiler, Python and FFmpeg are your system's.
+The compiler, Python and FFmpeg are your system's, or the AppImage's: kit/toolchain and kit/ffmpeg, each package's licence
+and source in toolchain/PACKAGES.txt.
 Kuon belongs to its publisher and developer. Nothing of the game is in this download.
 """
 
@@ -1513,6 +1571,7 @@ Before you start: check the download
   The hash printed must be the same as on the release page (and in {archive}.sha256).
 
 What the build needs
+  Nothing when this folder came from the AppImage (kit/toolchain/ has it all). Otherwise:
   GCC (C++20), CMake 3.21 or newer, Ninja, pkg-config, Python 3, and the development files of FFmpeg (libavcodec,
   libavutil), X11 or Wayland, OpenGL (EGL or GLX) and PipeWire, PulseAudio or ALSA. On Debian or Ubuntu:
       sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev \\
@@ -1530,7 +1589,7 @@ Install
   4. Click "Prepare the game". It takes a few minutes, once. You can stop it; it continues later.
   5. Click "Play". In the game, F2 opens controls, video and cheats; video, cheats and Close Game
      are also in the game's own menus.
-  Without the launcher: python3 source/tools/kuon_build.py --disc <your image> --out build --game game, then
+  Without the launcher: kit/python3 source/tools/kuon_build.py --disc <your image> --out build --game game, then
   game/play_kuon.sh.
 
 Your saves and settings

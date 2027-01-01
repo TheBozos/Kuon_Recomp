@@ -70,9 +70,15 @@ On the title screen, in the Select menu, in Settings and Quit, and in the pause,
 Windows 10 / 11, `Kuon_Recomp-<version>-linux.tar.gz` for Linux. Unzip it, open the launcher, choose your disc image, **Prepare the
 game**, then **Play**.
 
+**Steam Deck, or Linux without installing packages.** Download `Kuon_Recomp-<version>-x86_64.AppImage` instead: the same Linux
+version with the compiler and everything else the build needs inside. Put it in a folder with about 10 GB free (on a Steam Deck,
+in Desktop Mode), make it executable (`chmod +x`, or its Properties) and open it: it unpacks `Kuon_Recomp_Bozo/` beside itself,
+once, and starts the launcher. For Gaming Mode, add the AppImage to Steam as a non-Steam game with `--play` as its launch
+options. It has not been tried on a real Steam Deck yet.
+
 The download holds a launcher and a build kit, and nothing of the game: the launcher checks your
 disc image (`.iso`, or `.bin` with its `.cue`), builds the game from it on your PC, offline, and starts it. On Linux the
-launcher uses the system's compiler and names the packages to install when one is missing. Saves and settings are in
+launcher uses the AppImage's compiler, or the system's, and names the packages to install when one is missing. Saves and settings are in
 `%APPDATA%\Kuon_Recomp`, or `~/.local/share/kuon-recomp`.
 
 ## Building

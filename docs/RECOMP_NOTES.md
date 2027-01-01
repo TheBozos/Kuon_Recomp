@@ -251,8 +251,14 @@ makes the bot use another build (`tools/kuon_play.py`).
 Taken from TMB_Recomp's and ROTK's tools (MIT, `launcher/LICENSE`), without the texture step: Kuon's build only recompiles.
 
 - `tools/make_release.py --version X.Y.Z --kit <kit> --out <folder> [--with-sources]` makes the Windows zip from a **commit**;
-  `--linux`, run in Linux, the `.tar.gz`. `CHANGELOG.md` must have the version's section and `VERSION` its number. It refuses anything
+  `scripts/linux_release.sh X.Y.Z <folder>`, run first in Linux or WSL with Docker, the `.tar.gz` and the AppImage. `CHANGELOG.md` must have the version's section and `VERSION` its number. It refuses anything
   named or shaped like the game's files. The sources zip (the GPL programs' sources) goes with the Windows zip on the release page.
+- The Linux launcher must be made on an old system: 0.1.0 to 0.1.2's came from Ubuntu 26.04 and asked for glibc 2.43, so it started
+  almost nowhere else. The script uses an Ubuntu 22.04 container, and `make_release.py` refuses a launcher that needs more than 2.35.
+- The AppImage is the `.tar.gz` packed with a compiler set by BozoEngine's `tools/appimage` (its `docs/appimage.md`), at the commit
+  `tools/appimage.json` names, for systems that cannot install one (SteamOS; issue 3). `kuon_build.py` uses `kit/toolchain` and
+  `kit/ffmpeg` when they are there, and nothing of the system's then. `tools/check_recomplauncher.py` runs RecompLauncher's step on
+  the unpacked AppImage.
 - `tools/make_build_kit.py` makes the kit (compiler, CMake, Python, FFmpeg, SDL3, ImGui). The team's kits with the same pinned versions
   can be given to `--kit`: their versions are checked.
 - `tools/kuon_build.py` is what the launcher runs: verify, extract, configure, tools, recompile, compile, stage. The game folder
