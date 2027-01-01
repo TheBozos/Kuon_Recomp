@@ -1084,7 +1084,10 @@ class LinuxRelease(Release):
         cmake = shutil.which('cmake')
         if not cmake or not shutil.which('ninja'):
             raise ReleaseError('the Linux launcher needs cmake and ninja on the PATH')
+        # SDL's assertions keep their file's path: without this, the build machine's folders are in the download.
+        flags = ' '.join('-ffile-prefix-map=%s=.' % d for d in (self.stage, build))
         run([cmake, '-S', os.path.join(self.source, 'launcher'), '-B', build, '-G', 'Ninja',
+             '-DCMAKE_C_FLAGS=' + flags, '-DCMAKE_CXX_FLAGS=' + flags,
              '-DCMAKE_BUILD_TYPE=Release', '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
              '-DFETCHCONTENT_SOURCE_DIR_SDL3=' + os.path.join(deps, 'sdl3-src'),
              '-DFETCHCONTENT_SOURCE_DIR_IMGUI=' + os.path.join(deps, 'imgui-src'),
@@ -1101,6 +1104,9 @@ class LinuxRelease(Release):
         else:
             shutil.copy2(exe, dest)
         os.chmod(dest, 0o755)
+        with open(dest, 'rb') as f:
+            if self.out.encode() in f.read():
+                raise ReleaseError('%s holds the build folder\'s path (%s)' % (LINUX_LAUNCHER, self.out))
         libs = linked_libraries(dest)
         log('  %s: %.1f MB, needs %s' % (LINUX_LAUNCHER, os.path.getsize(dest) / 1e6, ', '.join(libs) or '?'))
 
