@@ -43,7 +43,7 @@ or listened to its sound.
 | Films, the three endings and their subtitles | ✅ |
 | Memory-card saves and Load | ✅ |
 | Sugoroku: match after match played by the bot, its tables and menus | ✅ |
-| Widescreen and ultrawide: the view, what is drawn at the sides, menus and HUD | ✅ |
+| Widescreen and ultrawide: the view, what is drawn at the sides, menus and HUD | ✅ (a few rooms' scenery was modelled for 4:3 only and ends before the sides: black there) |
 | Options, cheats and Close Game in the game's own menus and in the F2 window | ✅ |
 | The IOP sound and stream modules translated to C++ and running; every room's sound banks load; not listened to | 🧪 |
 | Keyboard and gamepad in a window | 🧪 |

@@ -261,6 +261,15 @@ namespace kuon
                      : caller >= 0x187720u && caller < 0x187a00u ? gs::View::Figures
                      : ram[0xa38620] >= 3 && ram[0xa38624] == 3   ? gs::View::Puzzle
                                                                  : gs::View::Room;
+            // For a player's log: where the game is, and the picture's shape.
+            static int room = -1;
+            static float shape = -1.0f;
+            if (const float now = gs::widescreenAspect(); ram[0x3a6419] != room || now != shape)
+            {
+                room = ram[0x3a6419], shape = now;
+                std::printf("[kuon] room %d, phase %d, widescreen %s%.3f, frame %llu\n", room, int(ram[0x3a6424]), shape > 0.0f ? "" : "off ",
+                            double(shape), static_cast<unsigned long long>(gs::frame()));
+            }
             widenCamera(ram); // (the option or the kind of view changed since the projection was built)
             func_0x137a60(ram, ctx, rt);
         }

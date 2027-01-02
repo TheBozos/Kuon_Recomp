@@ -2,6 +2,14 @@
 
 All notable changes for players. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- The log names each room as it is entered and the widescreen shape in use, so that a picture's fault can be found from a report.
+
+### Fixed
+- In widescreen and ultrawide, the two cards no longer jump toward the middle of the screen while a help text shows.
+
 ## [0.1.3] - 2027-01-01
 
 ### Added

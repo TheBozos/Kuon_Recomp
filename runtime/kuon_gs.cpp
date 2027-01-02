@@ -804,8 +804,9 @@ namespace kuon::gs
                                     d.vertices[k].u, d.vertices[k].v, d.vertices[k + step - 1].u, d.vertices[k + step - 1].v, d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
                     if (q.x0 <= 1.0f && q.x1 >= w - 1.0f)
                     {
-                        const bool whole = !scene && q.y0 <= 1.0f && q.y1 >= g_screenHeight - 1.0f;
-                        layer += whole; // (what dims a menu under a question)
+                        // (What dims a menu under a question, or the game and its HUD under a help's text.)
+                        const bool full = q.y0 <= 1.0f && q.y1 >= g_screenHeight - 1.0f, whole = full && !scene;
+                        layer += full;
                         // What a backdrop is drawn over, from its own texture, shows through its holes (the eyes of the
                         // title's paintings): it is stretched with it.
                         if (whole && m.textured)
